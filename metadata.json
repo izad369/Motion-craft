@@ -1,0 +1,6 @@
+{
+  "name": "MotionCraft",
+  "description": "Professional 2D animation studio for Android tablets with touch motion recording, multi-track keyframe timeline, layered canvas editing, and real MP4/GIF export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
