@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.MovieCreation
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -96,6 +97,7 @@ fun StudioTopBar(
   onAddText: () -> Unit,
   onOpenShapePicker: () -> Unit,
   onOpenStickerPicker: () -> Unit,
+  onImportAudio: () -> Unit,
   onToggleDrawPathMode: () -> Unit,
   onTogglePanMode: () -> Unit,
   onToggleMultiSelect: () -> Unit,
@@ -216,6 +218,7 @@ fun StudioTopBar(
       ToolbarLabelBtn(icon = Icons.Default.TextFields, label = "Text", tag = "add_text_button", onClick = onAddText)
       ToolbarLabelBtn(icon = Icons.Default.Category, label = "Shape", tag = "add_shape_button", onClick = onOpenShapePicker)
       ToolbarLabelBtn(icon = Icons.Default.AutoAwesome, label = "Sticker", tag = "add_sticker_button", onClick = onOpenStickerPicker)
+      ToolbarLabelBtn(icon = Icons.Default.MusicNote, label = "Audio", tag = "add_audio_button", onClick = onImportAudio)
       ToolbarLabelBtn(
         icon = Icons.Default.Draw,
         label = "Draw",

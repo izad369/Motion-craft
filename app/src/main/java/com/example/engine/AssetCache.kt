@@ -14,6 +14,7 @@ class AssetCache(private val context: Context) {
   private val bitmapCache = ConcurrentHashMap<String, Bitmap>()
   private val gifCache = ConcurrentHashMap<String, List<GifFrame>>()
   private val builtInCache = ConcurrentHashMap<String, Bitmap>()
+  private val customStickerCache = ConcurrentHashMap<String, Bitmap>()
 
   fun getProjectBitmap(projectDir: File, fileName: String): Bitmap? {
     val key = "${projectDir.absolutePath}/$fileName"
@@ -25,6 +26,19 @@ class AssetCache(private val context: Context) {
     val decoded = decodeSampledBitmap(file, maxDimension = 2048) ?: return null
     bitmapCache[key] = decoded
     return decoded
+  }
+
+  fun getCustomStickerBitmap(fileName: String): Bitmap? {
+    customStickerCache[fileName]?.let { if (!it.isRecycled) return it }
+    val file = File(File(context.filesDir, "custom_stickers"), fileName)
+    if (!file.exists()) return null
+    val decoded = decodeSampledBitmap(file, maxDimension = 1024) ?: return null
+    customStickerCache[fileName] = decoded
+    return decoded
+  }
+
+  fun evictCustomSticker(fileName: String) {
+    customStickerCache.remove(fileName)
   }
 
   fun getProjectGifFrames(projectDir: File, fileName: String): List<GifFrame> {
@@ -41,7 +55,6 @@ class AssetCache(private val context: Context) {
     if (frames.isNotEmpty()) {
       gifCache[key] = frames
     } else {
-      // Fallback: treat single-frame or static image
       getProjectBitmap(projectDir, fileName)?.let { bmp ->
         val single = listOf(GifFrame(bmp, 100))
         gifCache[key] = single

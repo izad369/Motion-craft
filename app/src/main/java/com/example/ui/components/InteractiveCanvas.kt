@@ -179,8 +179,11 @@ fun InteractiveCanvas(
 
     val byId = remember(effectiveProject.objects) { effectiveProject.objects.associateBy { it.id } }
     val selectedObj = state.primarySelectedObject
-    val selectedEval = remember(selectedObj, state.currentTimeMs, byId, state.liveRecordingTransform) {
-      if (selectedObj == null) null
+    val isSelectedVisibleAtTime = selectedObj != null && AnimationEvaluator.isObjectVisibleAt(
+      selectedObj, state.currentTimeMs, effectiveProject.durationMs, byId
+    )
+    val selectedEval = remember(selectedObj, isSelectedVisibleAtTime, state.currentTimeMs, byId, state.liveRecordingTransform) {
+      if (selectedObj == null || !isSelectedVisibleAtTime) null
       else if (state.recordingState != RecordingState.IDLE && selectedObj.id == state.recordingObjectId && state.liveRecordingTransform != null) {
         state.liveRecordingTransform
       } else {
@@ -233,7 +236,9 @@ fun InteractiveCanvas(
             }
 
             val curById = curProj.objects.associateBy { it.id }
-            val selObj = st0.primarySelectedObject
+            val selObj = st0.primarySelectedObject?.takeIf {
+              AnimationEvaluator.isObjectVisibleAt(it, st0.currentTimeMs, curProj.durationMs, curById)
+            }
             val selTr = selObj?.let {
               if (st0.recordingState != RecordingState.IDLE && it.id == st0.recordingObjectId && st0.liveRecordingTransform != null) {
                 st0.liveRecordingTransform
@@ -261,12 +266,13 @@ fun InteractiveCanvas(
               }
             }
 
-            // Otherwise hit-test objects top-to-bottom
+            // Otherwise hit-test objects top-to-bottom (ignoring objects outside visibility range)
             if (handleMode == DragHandleMode.NONE) {
               val hitObj = hitTestObject(
                 scenePt = downScene,
                 objects = curProj.objects,
                 timeMs = st0.currentTimeMs,
+                projectDurationMs = curProj.durationMs,
                 byId = curById,
               )
               if (hitObj != null) {
@@ -908,9 +914,13 @@ private fun hitTestObject(
   scenePt: Offset,
   objects: List<SceneObject>,
   timeMs: Long,
+  projectDurationMs: Long,
   byId: Map<String, SceneObject>,
 ): SceneObject? {
-  val candidates = objects.filter { it.visible && it.type != ObjectType.GROUP }.sortedByDescending { it.zIndex }
+  val candidates = objects.filter {
+    it.type != ObjectType.GROUP &&
+      AnimationEvaluator.isObjectVisibleAt(it, timeMs, projectDurationMs, byId)
+  }.sortedByDescending { it.zIndex }
   for (obj in candidates) {
     val tr = AnimationEvaluator.evaluateObject(obj, timeMs, byId)
     val local = worldToLocal(scenePt - Offset(tr.x, tr.y), tr.rotation)
@@ -941,7 +951,10 @@ private fun computeSmartSnap(
 
   val targetXs = mutableListOf(cw / 2f, cw / 3f, (cw * 2f) / 3f)
   val targetYs = mutableListOf(ch / 2f, ch / 3f, (ch * 2f) / 3f)
-  project.objects.filter { it.id != objId && it.visible && it.type != ObjectType.GROUP }.forEach { other ->
+  project.objects.filter {
+    it.id != objId && it.type != ObjectType.GROUP &&
+      AnimationEvaluator.isObjectVisibleAt(it, timeMs, project.durationMs, byId)
+  }.forEach { other ->
     val otr = AnimationEvaluator.evaluateObject(other, timeMs, byId)
     targetXs.add(otr.x)
     targetYs.add(otr.y)

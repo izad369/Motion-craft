@@ -437,4 +437,171 @@ object MotionRecorderProcessor {
       )
     }
   }
+
+  /**
+   * Captures a recorded (or animated) object's motion track as a reusable relative preset
+   * preserving curved paths, rotation deltas, scaling ratios, and opacity changes.
+   */
+  fun extractCustomPreset(
+    name: String,
+    sourceObj: SceneObject,
+  ): com.example.model.CustomMotionPreset? {
+    val recordedOnly = sourceObj.track.keyframes.filter { it.isRecorded }
+    val sourceKfs = if (recordedOnly.size >= 2) recordedOnly else sourceObj.track.keyframes
+    if (sourceKfs.isEmpty()) return null
+
+    val minT = sourceKfs.minOf { it.timeMs }
+    val maxT = sourceKfs.maxOf { it.timeMs }
+    val dur = max(200L, maxT - minT)
+    val anchor = AnimationEvaluator.evaluateLocal(sourceObj, minT)
+
+    val relKfs = sourceKfs.mapNotNull { kf ->
+      val offset = (kf.timeMs - minT).coerceAtLeast(0L)
+      when (kf.property) {
+        KeyframeProperty.X -> com.example.model.RelativeKeyframe(
+          offsetMs = offset,
+          property = KeyframeProperty.X,
+          deltaValue = kf.value - anchor.x,
+          easing = kf.easing,
+          isRecorded = true,
+        )
+        KeyframeProperty.Y -> com.example.model.RelativeKeyframe(
+          offsetMs = offset,
+          property = KeyframeProperty.Y,
+          deltaValue = kf.value - anchor.y,
+          easing = kf.easing,
+          isRecorded = true,
+        )
+        KeyframeProperty.ROTATION -> com.example.model.RelativeKeyframe(
+          offsetMs = offset,
+          property = KeyframeProperty.ROTATION,
+          deltaValue = kf.value - anchor.rotation,
+          easing = kf.easing,
+          isRecorded = true,
+        )
+        KeyframeProperty.WIDTH -> com.example.model.RelativeKeyframe(
+          offsetMs = offset,
+          property = KeyframeProperty.WIDTH,
+          factorValue = kf.value / max(1f, anchor.width),
+          easing = kf.easing,
+          isRecorded = true,
+        )
+        KeyframeProperty.HEIGHT -> com.example.model.RelativeKeyframe(
+          offsetMs = offset,
+          property = KeyframeProperty.HEIGHT,
+          factorValue = kf.value / max(1f, anchor.height),
+          easing = kf.easing,
+          isRecorded = true,
+        )
+        KeyframeProperty.SCALE_X -> com.example.model.RelativeKeyframe(
+          offsetMs = offset,
+          property = KeyframeProperty.SCALE_X,
+          factorValue = kf.value / max(0.05f, anchor.scaleX),
+          easing = kf.easing,
+          isRecorded = true,
+        )
+        KeyframeProperty.SCALE_Y -> com.example.model.RelativeKeyframe(
+          offsetMs = offset,
+          property = KeyframeProperty.SCALE_Y,
+          factorValue = kf.value / max(0.05f, anchor.scaleY),
+          easing = kf.easing,
+          isRecorded = true,
+        )
+        KeyframeProperty.OPACITY -> com.example.model.RelativeKeyframe(
+          offsetMs = offset,
+          property = KeyframeProperty.OPACITY,
+          factorValue = kf.value / max(0.05f, anchor.opacity),
+          easing = kf.easing,
+          isRecorded = true,
+        )
+        KeyframeProperty.FILL_COLOR, KeyframeProperty.STROKE_COLOR -> null
+      }
+    }.sortedBy { it.offsetMs }
+
+    if (relKfs.isEmpty()) return null
+
+    // Sample 24 normalized points along the motion path for crisp miniature UI preview
+    val sampleCount = 24
+    val rawPts = (0..sampleCount).map { idx ->
+      val t = minT + (dur * idx) / sampleCount
+      val ev = AnimationEvaluator.evaluateLocal(sourceObj, t)
+      ev.x to ev.y
+    }
+    val minX = rawPts.minOf { it.first }
+    val maxX = rawPts.maxOf { it.first }
+    val minY = rawPts.minOf { it.second }
+    val maxY = rawPts.maxOf { it.second }
+    val span = max(maxX - minX, maxY - minY).coerceAtLeast(1f)
+    val cx = (minX + maxX) / 2f
+    val cy = (minY + maxY) / 2f
+    val preview = rawPts.map { (px, py) ->
+      com.example.model.NormalizedPoint(
+        x = (0.5f + ((px - cx) / span) * 0.72f).coerceIn(0.08f, 0.92f),
+        y = (0.5f + ((py - cy) / span) * 0.72f).coerceIn(0.08f, 0.92f),
+      )
+    }
+
+    return com.example.model.CustomMotionPreset(
+      name = name.trim().ifBlank { "Recorded Motion" },
+      durationMs = dur,
+      relativeKeyframes = relKfs,
+      previewPath = preview,
+    )
+  }
+
+  /**
+   * Applies a saved custom motion preset onto any target object relative to the target's base
+   * position/transform, supporting custom duration and playback speed overrides.
+   */
+  fun applyCustomPresetToObject(
+    targetObj: SceneObject,
+    preset: com.example.model.CustomMotionPreset,
+    startTimeMs: Long,
+    targetDurationMs: Long = preset.durationMs,
+    speedMultiplier: Float = 1f,
+  ): AnimationTrack {
+    val cleanStart = startTimeMs.coerceAtLeast(0L)
+    val cleanDur = targetDurationMs.coerceAtLeast(200L)
+    val baseDur = max(1L, preset.durationMs).toDouble()
+    val timeRatio = cleanDur.toDouble() / baseDur
+
+    val baseX = targetObj.x
+    val baseY = targetObj.y
+    val baseRot = targetObj.rotation
+    val baseW = targetObj.width
+    val baseH = targetObj.height
+    val baseSx = targetObj.scaleX
+    val baseSy = targetObj.scaleY
+    val baseOp = targetObj.opacity
+
+    val kfs = preset.relativeKeyframes.map { rel ->
+      val t = cleanStart + (rel.offsetMs * timeRatio).toLong()
+      val valOut = when (rel.property) {
+        KeyframeProperty.X -> baseX + rel.deltaValue
+        KeyframeProperty.Y -> baseY + rel.deltaValue
+        KeyframeProperty.ROTATION -> baseRot + rel.deltaValue
+        KeyframeProperty.WIDTH -> (baseW * rel.factorValue).coerceAtLeast(16f)
+        KeyframeProperty.HEIGHT -> (baseH * rel.factorValue).coerceAtLeast(16f)
+        KeyframeProperty.SCALE_X -> (baseSx * rel.factorValue).coerceIn(0.05f, 8f)
+        KeyframeProperty.SCALE_Y -> (baseSy * rel.factorValue).coerceIn(0.05f, 8f)
+        KeyframeProperty.OPACITY -> (baseOp * rel.factorValue).coerceIn(0f, 1f)
+        else -> 0f
+      }
+      Keyframe(
+        timeMs = t,
+        property = rel.property,
+        value = valOut,
+        easing = rel.easing,
+        isRecorded = rel.isRecorded,
+      )
+    }.sortedBy { it.timeMs }
+
+    return targetObj.track.copy(
+      keyframes = kfs,
+      speedMultiplier = speedMultiplier.coerceIn(0.25f, 4f),
+      hasRecordedMotion = true,
+      recordedStartMs = cleanStart,
+      recordedEndMs = cleanStart + cleanDur,
+    )
+  }
 }

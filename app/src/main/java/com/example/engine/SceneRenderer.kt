@@ -2,12 +2,15 @@ package com.example.engine
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.DashPathEffect
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
@@ -17,16 +20,18 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import com.example.model.BackgroundType
 import com.example.model.GradientDirection
+import com.example.model.GradientFillConfig
 import com.example.model.ObjectType
+import com.example.model.OutlineDashStyle
 import com.example.model.SceneBackground
 import com.example.model.SceneObject
 import com.example.model.SceneProject
+import com.example.model.ShapeEffects
 import com.example.model.ShapeKind
 import com.example.model.TextAlignOption
 import com.example.ui.theme.StudioFontRegistry
 import java.io.File
 import kotlin.math.PI
-import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
@@ -38,6 +43,8 @@ class SceneRenderer(
 ) {
   private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
   private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+  private val effectPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+  private val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG)
   private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG)
   private val textStrokePaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG)
 
@@ -96,7 +103,10 @@ class SceneRenderer(
 
     val byId = project.objects.associateBy { it.id }
     val renderList = project.objects
-      .filter { it.visible && it.type != ObjectType.GROUP }
+      .filter { obj ->
+        obj.type != ObjectType.GROUP &&
+          AnimationEvaluator.isObjectVisibleAt(obj, timeMs, project.durationMs, byId)
+      }
       .sortedBy { it.zIndex }
 
     for (obj in renderList) {
@@ -118,6 +128,7 @@ class SceneRenderer(
     opaqueFallback: Int?,
   ) {
     paint.shader = null
+    paint.maskFilter = null
     paint.alpha = 255
     paint.style = Paint.Style.FILL
 
@@ -216,6 +227,74 @@ class SceneRenderer(
     val alpha = (tr.opacity.coerceIn(0f, 1f) * 255).toInt()
     val w = tr.width
     val h = tr.height
+
+    // Draw glossy mirror reflection underneath object if enabled
+    if (obj.effects.reflection.enabled) {
+      drawObjectReflection(canvas, obj, tr, projectDir, timeMs, w, h, alpha)
+    }
+
+    drawObjectBody(canvas, obj, tr, projectDir, timeMs, w, h, alpha)
+
+    canvas.restore()
+  }
+
+  private fun drawObjectReflection(
+    canvas: Canvas,
+    obj: SceneObject,
+    tr: EvaluatedTransform,
+    projectDir: File,
+    timeMs: Long,
+    w: Float,
+    h: Float,
+    alpha: Int,
+  ) {
+    val ref = obj.effects.reflection
+    val reflH = (h * ref.heightRatio.coerceIn(0.15f, 1f))
+    val hw = w / 2f
+    val hh = h / 2f
+    val gap = ref.gapPx.coerceIn(0f, 60f)
+    val topY = hh + gap
+    val bottomY = topY + reflH
+    val pad = max(40f, max(obj.effects.glow.blurRadius, obj.effects.shadow.blurRadius))
+
+    val layerRect = RectF(-hw - pad, topY - 4f, hw + pad, bottomY + 8f)
+    val layerId = canvas.saveLayer(layerRect, null)
+    canvas.clipRect(-hw - pad, topY, hw + pad, bottomY)
+
+    canvas.save()
+    canvas.translate(0f, hh * 2f + gap)
+    canvas.scale(1f, -1f)
+    val reflAlpha = (alpha * ref.alpha.coerceIn(0.05f, 0.9f)).toInt().coerceIn(0, 255)
+    drawObjectBody(canvas, obj, tr, projectDir, timeMs, w, h, reflAlpha, suppressExtras = true)
+    canvas.restore()
+
+    // Vertical fade mask using DST_IN
+    maskPaint.reset()
+    maskPaint.isAntiAlias = true
+    maskPaint.xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+    maskPaint.shader = LinearGradient(
+      0f, topY, 0f, bottomY,
+      intArrayOf(Color.argb(220, 0, 0, 0), Color.argb(0, 0, 0, 0)),
+      floatArrayOf(0f, 1f),
+      Shader.TileMode.CLAMP,
+    )
+    canvas.drawRect(-hw - pad, topY, hw + pad, bottomY, maskPaint)
+    maskPaint.xfermode = null
+    maskPaint.shader = null
+    canvas.restoreToCount(layerId)
+  }
+
+  private fun drawObjectBody(
+    canvas: Canvas,
+    obj: SceneObject,
+    tr: EvaluatedTransform,
+    projectDir: File,
+    timeMs: Long,
+    w: Float,
+    h: Float,
+    alpha: Int,
+    suppressExtras: Boolean = false,
+  ) {
     val hw = w / 2f
     val hh = h / 2f
 
@@ -231,6 +310,14 @@ class SceneRenderer(
           else -> null
         }
         if (bmp != null) {
+          val dstRect = RectF(-hw, -hh, hw, hh)
+          val boundPath = Path().apply {
+            if (obj.cornerRadius > 0f) addRoundRect(dstRect, obj.cornerRadius, obj.cornerRadius, Path.Direction.CW)
+            else addRect(dstRect, Path.Direction.CW)
+          }
+          if (!suppressExtras) {
+            drawDropShadowAndGlowForPath(canvas, boundPath, obj.effects, alpha, isStrokeOnly = false, strokeWidth = 0f)
+          }
           val cl = obj.cropLeft.coerceIn(0f, 0.95f)
           val ct = obj.cropTop.coerceIn(0f, 0.95f)
           val cr = obj.cropRight.coerceIn(cl + 0.02f, 1f)
@@ -241,40 +328,61 @@ class SceneRenderer(
             (cr * bmp.width).toInt(),
             (cb * bmp.height).toInt(),
           )
-          val dstRect = RectF(-hw, -hh, hw, hh)
+          paint.reset()
+          paint.isAntiAlias = true
+          paint.isFilterBitmap = true
+          paint.alpha = alpha
           if (obj.cornerRadius > 0f) {
-            val clip = Path().apply {
-              addRoundRect(dstRect, obj.cornerRadius, obj.cornerRadius, Path.Direction.CW)
-            }
             canvas.save()
-            canvas.clipPath(clip)
-            paint.alpha = alpha
+            canvas.clipPath(boundPath)
             canvas.drawBitmap(bmp, srcRect, dstRect, paint)
             canvas.restore()
           } else {
-            paint.alpha = alpha
             canvas.drawBitmap(bmp, srcRect, dstRect, paint)
           }
           if (obj.strokeWidth > 0f) {
-            strokePaint.color = applyAlpha(tr.strokeColor, alpha)
-            strokePaint.style = Paint.Style.STROKE
-            strokePaint.strokeWidth = obj.strokeWidth
+            configureStrokePaint(tr.strokeColor, obj.strokeWidth, obj.effects.outlineDashStyle, alpha)
             canvas.drawRoundRect(dstRect, obj.cornerRadius, obj.cornerRadius, strokePaint)
+            strokePaint.pathEffect = null
           }
           paint.alpha = 255
         }
       }
 
       ObjectType.SHAPE -> {
-        drawShape(canvas, obj, tr, w, h, alpha)
+        drawShape(canvas, obj, tr, w, h, alpha, suppressExtras)
       }
 
       ObjectType.STICKER -> {
-        val pColor = applyAlpha(tr.fillColor, alpha)
-        val aColor = applyAlpha(tr.strokeColor, alpha)
-        paint.alpha = alpha
-        StickerRenderer.drawSticker(canvas, obj.stickerKind, w, h, pColor, aColor, paint)
-        paint.alpha = 255
+        val customFile = obj.customStickerFileName
+        if (customFile != null) {
+          val bmp = assetCache.getCustomStickerBitmap(customFile)
+          if (bmp != null) {
+            val dstRect = RectF(-hw, -hh, hw, hh)
+            if (!suppressExtras) {
+              val boundPath = Path().apply { addRect(dstRect, Path.Direction.CW) }
+              drawDropShadowAndGlowForPath(canvas, boundPath, obj.effects, alpha, isStrokeOnly = false, strokeWidth = 0f)
+            }
+            paint.reset()
+            paint.isAntiAlias = true
+            paint.isFilterBitmap = true
+            paint.alpha = alpha
+            canvas.drawBitmap(bmp, null, dstRect, paint)
+            paint.alpha = 255
+          }
+        } else {
+          if (!suppressExtras && (obj.effects.shadow.enabled || obj.effects.glow.enabled)) {
+            val boundPath = Path().apply { addOval(RectF(-hw * 0.85f, -hh * 0.85f, hw * 0.85f, hh * 0.85f), Path.Direction.CW) }
+            drawDropShadowAndGlowForPath(canvas, boundPath, obj.effects, alpha, isStrokeOnly = false, strokeWidth = 0f)
+          }
+          val pColor = applyAlpha(tr.fillColor, alpha)
+          val aColor = applyAlpha(tr.strokeColor, alpha)
+          paint.reset()
+          paint.isAntiAlias = true
+          paint.alpha = alpha
+          StickerRenderer.drawSticker(canvas, obj.stickerKind, w, h, pColor, aColor, paint)
+          paint.alpha = 255
+        }
       }
 
       ObjectType.TEXT -> {
@@ -283,8 +391,6 @@ class SceneRenderer(
 
       ObjectType.GROUP -> Unit
     }
-
-    canvas.restore()
   }
 
   private fun drawShape(
@@ -294,73 +400,261 @@ class SceneRenderer(
     w: Float,
     h: Float,
     alpha: Int,
+    suppressExtras: Boolean = false,
   ) {
     val hw = w / 2f
     val hh = h / 2f
     val fill = applyAlpha(tr.fillColor, alpha)
     val stroke = applyAlpha(tr.strokeColor, alpha)
-    val hasFill = Color.alpha(tr.fillColor) > 0
-    val hasStroke = obj.strokeWidth > 0f
+    val effects = obj.effects
 
-    paint.style = Paint.Style.FILL
-    paint.shader = null
-    paint.color = fill
+    val isOpenPath = obj.shapeKind == ShapeKind.LINE ||
+      (obj.shapeKind == ShapeKind.CUSTOM_PATH && !obj.customPathClosed)
 
+    val hasFill = !isOpenPath && (effects.gradient.enabled || Color.alpha(tr.fillColor) > 0)
+    val effectiveStrokeWidth = when {
+      obj.shapeKind == ShapeKind.LINE -> max(6f, obj.strokeWidth.takeIf { it > 0f } ?: min(h * 0.25f, 12f))
+      obj.shapeKind == ShapeKind.CUSTOM_PATH && !obj.customPathClosed && obj.strokeWidth <= 0f -> 8f
+      else -> obj.strokeWidth
+    }
+    val hasStroke = effectiveStrokeWidth > 0f
+
+    val path = buildUnifiedShapePath(obj, w, h)
+
+    // 1. Drop Shadow & Outer Glow
+    if (!suppressExtras) {
+      drawDropShadowAndGlowForPath(
+        canvas = canvas,
+        path = path,
+        effects = effects,
+        alpha = alpha,
+        isStrokeOnly = isOpenPath,
+        strokeWidth = effectiveStrokeWidth,
+      )
+    }
+
+    // 2. Fill (Gradient or Solid)
+    if (hasFill) {
+      paint.reset()
+      paint.isAntiAlias = true
+      paint.style = Paint.Style.FILL
+      if (effects.gradient.enabled && effects.gradient.colors.size >= 2) {
+        paint.shader = buildShapeGradientShader(effects.gradient, w, h, alpha)
+      } else {
+        paint.color = fill
+      }
+      canvas.drawPath(path, paint)
+      paint.shader = null
+    }
+
+    // 3. 3D Bevel Overlay inside shape silhouette
+    if (hasFill && effects.bevel.enabled && !suppressExtras) {
+      drawBevelOverlay(canvas, path, effects, alpha)
+    }
+
+    // 4. Outline / Stroke (with Solid / Dashed / Dotted support)
+    if (hasStroke) {
+      val sColor = if (isOpenPath && Color.alpha(tr.strokeColor) == 0) fill
+      else if (obj.shapeKind == ShapeKind.LINE && obj.strokeWidth <= 0f && Color.alpha(tr.fillColor) > 0) fill
+      else stroke
+
+      configureStrokePaint(sColor, effectiveStrokeWidth, effects.outlineDashStyle, alpha)
+      if (effects.gradient.enabled && isOpenPath) {
+        strokePaint.shader = buildShapeGradientShader(effects.gradient, w, h, alpha)
+      }
+      canvas.drawPath(path, strokePaint)
+      strokePaint.pathEffect = null
+      strokePaint.shader = null
+    }
+  }
+
+  private fun configureStrokePaint(
+    color: Int,
+    strokeWidth: Float,
+    dashStyle: OutlineDashStyle,
+    alpha: Int,
+  ) {
+    strokePaint.reset()
+    strokePaint.isAntiAlias = true
     strokePaint.style = Paint.Style.STROKE
-    strokePaint.strokeWidth = obj.strokeWidth
-    strokePaint.color = stroke
+    strokePaint.strokeWidth = strokeWidth
+    strokePaint.color = color
     strokePaint.strokeJoin = Paint.Join.ROUND
     strokePaint.strokeCap = Paint.Cap.ROUND
+    strokePaint.alpha = (Color.alpha(color) * alpha / 255).coerceIn(0, 255)
+    strokePaint.pathEffect = when (dashStyle) {
+      OutlineDashStyle.SOLID -> null
+      OutlineDashStyle.DASHED -> DashPathEffect(
+        floatArrayOf(strokeWidth * 2.2f + 14f, strokeWidth * 1.4f + 10f),
+        0f,
+      )
+      OutlineDashStyle.DOTTED -> DashPathEffect(
+        floatArrayOf(2f, strokeWidth * 1.6f + 10f),
+        0f,
+      )
+    }
+  }
 
-    when (obj.shapeKind) {
-      ShapeKind.RECTANGLE -> {
-        val r = RectF(-hw, -hh, hw, hh)
-        if (hasFill) canvas.drawRect(r, paint)
-        if (hasStroke) canvas.drawRect(r, strokePaint)
+  private fun drawDropShadowAndGlowForPath(
+    canvas: Canvas,
+    path: Path,
+    effects: ShapeEffects,
+    alpha: Int,
+    isStrokeOnly: Boolean,
+    strokeWidth: Float,
+  ) {
+    val sh = effects.shadow
+    if (sh.enabled && sh.alpha > 0.01f) {
+      effectPaint.reset()
+      effectPaint.isAntiAlias = true
+      effectPaint.style = if (isStrokeOnly) Paint.Style.STROKE else Paint.Style.FILL
+      if (isStrokeOnly) {
+        effectPaint.strokeWidth = max(6f, strokeWidth)
+        effectPaint.strokeCap = Paint.Cap.ROUND
+        effectPaint.strokeJoin = Paint.Join.ROUND
       }
+      val effAlpha = (sh.alpha.coerceIn(0f, 1f) * alpha).toInt().coerceIn(0, 255)
+      effectPaint.color = Color.argb(effAlpha, Color.red(sh.color), Color.green(sh.color), Color.blue(sh.color))
+      if (sh.blurRadius > 0.5f) {
+        effectPaint.maskFilter = BlurMaskFilter(sh.blurRadius.coerceIn(1f, 80f), BlurMaskFilter.Blur.NORMAL)
+      }
+      canvas.save()
+      canvas.translate(sh.offsetX, sh.offsetY)
+      canvas.drawPath(path, effectPaint)
+      canvas.restore()
+      effectPaint.maskFilter = null
+    }
+
+    val gl = effects.glow
+    if (gl.enabled && gl.alpha > 0.01f && gl.intensity > 0.01f) {
+      val radius = gl.blurRadius.coerceIn(2f, 96f)
+      val glowAlpha = (gl.alpha.coerceIn(0f, 1f) * gl.intensity.coerceIn(0.1f, 1.5f) * alpha).toInt().coerceIn(0, 255)
+      effectPaint.reset()
+      effectPaint.isAntiAlias = true
+      effectPaint.style = Paint.Style.FILL_AND_STROKE
+      effectPaint.strokeWidth = if (isStrokeOnly) strokeWidth + radius * 0.35f else radius * 0.25f
+      effectPaint.strokeJoin = Paint.Join.ROUND
+      effectPaint.strokeCap = Paint.Cap.ROUND
+      effectPaint.color = Color.argb(glowAlpha, Color.red(gl.color), Color.green(gl.color), Color.blue(gl.color))
+      effectPaint.maskFilter = BlurMaskFilter(radius, BlurMaskFilter.Blur.NORMAL)
+      canvas.drawPath(path, effectPaint)
+      effectPaint.maskFilter = null
+    }
+  }
+
+  private fun drawBevelOverlay(
+    canvas: Canvas,
+    path: Path,
+    effects: ShapeEffects,
+    alpha: Int,
+  ) {
+    val bevel = effects.bevel
+    val depth = bevel.depth.coerceIn(2f, 36f)
+    val rad = bevel.lightAngleDeg * PI / 180.0
+    val lx = cos(rad).toFloat()
+    val ly = sin(rad).toFloat()
+
+    canvas.save()
+    canvas.clipPath(path)
+
+    // Subtle lit surface sheen across beveled face
+    val bounds = RectF()
+    path.computeBounds(bounds, true)
+    val sheenAlphaHi = (48 * bevel.highlightIntensity * (alpha / 255f)).toInt().coerceIn(0, 140)
+    val sheenAlphaLo = (44 * bevel.shadowIntensity * (alpha / 255f)).toInt().coerceIn(0, 140)
+    effectPaint.reset()
+    effectPaint.isAntiAlias = true
+    effectPaint.style = Paint.Style.FILL
+    effectPaint.shader = LinearGradient(
+      bounds.centerX() + lx * bounds.width() * 0.5f,
+      bounds.centerY() + ly * bounds.height() * 0.5f,
+      bounds.centerX() - lx * bounds.width() * 0.5f,
+      bounds.centerY() - ly * bounds.height() * 0.5f,
+      Color.argb(sheenAlphaHi, 255, 255, 255),
+      Color.argb(sheenAlphaLo, 0, 0, 0),
+      Shader.TileMode.CLAMP,
+    )
+    canvas.drawPath(path, effectPaint)
+    effectPaint.shader = null
+
+    // Inner bright rim offset opposite light vector (revealing lit inner edge)
+    val rimBlur = (depth * 0.45f).coerceAtLeast(1f)
+    effectPaint.style = Paint.Style.STROKE
+    effectPaint.strokeJoin = Paint.Join.ROUND
+    effectPaint.strokeWidth = depth * 1.8f
+    effectPaint.maskFilter = BlurMaskFilter(rimBlur, BlurMaskFilter.Blur.NORMAL)
+
+    val hiAlpha = (210 * bevel.highlightIntensity * (alpha / 255f)).toInt().coerceIn(0, 235)
+    effectPaint.color = Color.argb(hiAlpha, 255, 255, 255)
+    canvas.save()
+    canvas.translate(-lx * depth * 0.55f, -ly * depth * 0.55f)
+    canvas.drawPath(path, effectPaint)
+    canvas.restore()
+
+    // Inner shadow rim offset toward light vector
+    val shAlpha = (200 * bevel.shadowIntensity * (alpha / 255f)).toInt().coerceIn(0, 235)
+    effectPaint.color = Color.argb(shAlpha, 8, 12, 24)
+    canvas.save()
+    canvas.translate(lx * depth * 0.55f, ly * depth * 0.55f)
+    canvas.drawPath(path, effectPaint)
+    canvas.restore()
+
+    effectPaint.maskFilter = null
+    canvas.restore()
+  }
+
+  private fun buildShapeGradientShader(
+    grad: GradientFillConfig,
+    w: Float,
+    h: Float,
+    alpha: Int,
+  ): Shader {
+    val rawColors = grad.colors.ifEmpty { listOf(Color.CYAN, Color.BLUE) }
+    val colors = rawColors.map { applyAlpha(it, alpha) }.toIntArray()
+    val positions = if (grad.stops.size == colors.size) {
+      grad.stops.map { it.coerceIn(0f, 1f) }.toFloatArray()
+    } else {
+      val n = colors.size
+      FloatArray(n) { idx -> idx.toFloat() / max(1, n - 1).toFloat() }
+    }
+
+    if (grad.isRadial) {
+      return RadialGradient(
+        0f,
+        0f,
+        max(w, h) * 0.6f,
+        colors,
+        positions,
+        Shader.TileMode.CLAMP,
+      )
+    }
+
+    val rad = grad.angleDeg * PI / 180.0
+    val dx = (cos(rad) * w * 0.5f).toFloat()
+    val dy = (sin(rad) * h * 0.5f).toFloat()
+    return LinearGradient(
+      -dx, -dy, dx, dy,
+      colors,
+      positions,
+      Shader.TileMode.CLAMP,
+    )
+  }
+
+  private fun buildUnifiedShapePath(obj: SceneObject, w: Float, h: Float): Path {
+    val hw = w / 2f
+    val hh = h / 2f
+    return when (obj.shapeKind) {
+      ShapeKind.RECTANGLE -> Path().apply { addRect(-hw, -hh, hw, hh, Path.Direction.CW) }
       ShapeKind.ROUNDED_RECT -> {
-        val r = RectF(-hw, -hh, hw, hh)
         val cr = min(obj.cornerRadius, min(hw, hh))
-        if (hasFill) canvas.drawRoundRect(r, cr, cr, paint)
-        if (hasStroke) canvas.drawRoundRect(r, cr, cr, strokePaint)
+        Path().apply { addRoundRect(RectF(-hw, -hh, hw, hh), cr, cr, Path.Direction.CW) }
       }
-      ShapeKind.CIRCLE -> {
-        val radius = min(hw, hh)
-        if (hasFill) canvas.drawCircle(0f, 0f, radius, paint)
-        if (hasStroke) canvas.drawCircle(0f, 0f, radius, strokePaint)
-      }
-      ShapeKind.ELLIPSE -> {
-        val r = RectF(-hw, -hh, hw, hh)
-        if (hasFill) canvas.drawOval(r, paint)
-        if (hasStroke) canvas.drawOval(r, strokePaint)
-      }
-      ShapeKind.LINE -> {
-        val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-          style = Paint.Style.STROKE
-          strokeWidth = max(6f, obj.strokeWidth.takeIf { it > 0f } ?: min(h * 0.25f, 12f))
-          color = if (hasFill) fill else stroke
-          strokeCap = Paint.Cap.ROUND
-        }
-        canvas.drawLine(-hw, 0f, hw, 0f, linePaint)
-      }
-      ShapeKind.ARROW, ShapeKind.DOUBLE_ARROW -> {
-        val p = buildArrowPath(w, h, doubleHeaded = obj.shapeKind == ShapeKind.DOUBLE_ARROW)
-        if (hasFill) canvas.drawPath(p, paint)
-        if (hasStroke) canvas.drawPath(p, strokePaint)
-      }
-      else -> {
-        val path = buildPolygonOrSpecialPath(obj, w, h)
-        if (hasFill && (obj.customPathClosed || obj.shapeKind != ShapeKind.CUSTOM_PATH)) {
-          canvas.drawPath(path, paint)
-        }
-        if (hasStroke || (obj.shapeKind == ShapeKind.CUSTOM_PATH && !obj.customPathClosed)) {
-          if (!hasStroke) {
-            strokePaint.color = fill
-            strokePaint.strokeWidth = 8f
-          }
-          canvas.drawPath(path, strokePaint)
-        }
-      }
+      ShapeKind.CIRCLE -> Path().apply { addCircle(0f, 0f, min(hw, hh), Path.Direction.CW) }
+      ShapeKind.ELLIPSE -> Path().apply { addOval(RectF(-hw, -hh, hw, hh), Path.Direction.CW) }
+      ShapeKind.LINE -> Path().apply { moveTo(-hw, 0f); lineTo(hw, 0f) }
+      ShapeKind.ARROW -> buildArrowPath(w, h, doubleHeaded = false)
+      ShapeKind.DOUBLE_ARROW -> buildArrowPath(w, h, doubleHeaded = true)
+      else -> buildPolygonOrSpecialPath(obj, w, h)
     }
   }
 
@@ -500,6 +794,8 @@ class SceneRenderer(
     val typeface = StudioFontRegistry.getTypeface(context, obj.fontId, obj.isBold, obj.isItalic)
 
     if (Color.alpha(obj.textBgColor) > 0) {
+      paint.reset()
+      paint.isAntiAlias = true
       paint.style = Paint.Style.FILL
       paint.color = applyAlpha(obj.textBgColor, alpha)
       val bgRect = RectF(-hw, -hh, hw, hh)
@@ -526,13 +822,25 @@ class SceneRenderer(
     textPaint.color = applyAlpha(effectiveTextColor, alpha)
     textPaint.letterSpacing = obj.letterSpacing
 
-    if (obj.shadowRadius > 0f) {
-      textPaint.setShadowLayer(
-        obj.shadowRadius,
-        obj.shadowOffsetX,
-        obj.shadowOffsetY,
-        applyAlpha(obj.shadowColor, alpha),
-      )
+    if (obj.effects.gradient.enabled && obj.effects.gradient.colors.size >= 2) {
+      textPaint.shader = buildShapeGradientShader(obj.effects.gradient, w, h, alpha)
+    }
+
+    val shadowR = if (obj.effects.shadow.enabled) obj.effects.shadow.blurRadius else obj.shadowRadius
+    val shadowOx = if (obj.effects.shadow.enabled) obj.effects.shadow.offsetX else obj.shadowOffsetX
+    val shadowOy = if (obj.effects.shadow.enabled) obj.effects.shadow.offsetY else obj.shadowOffsetY
+    val shadowC = if (obj.effects.shadow.enabled) {
+      val sa = (obj.effects.shadow.alpha * alpha).toInt().coerceIn(0, 255)
+      Color.argb(sa, Color.red(obj.effects.shadow.color), Color.green(obj.effects.shadow.color), Color.blue(obj.effects.shadow.color))
+    } else {
+      applyAlpha(obj.shadowColor, alpha)
+    }
+    if (shadowR > 0f) {
+      textPaint.setShadowLayer(shadowR, shadowOx, shadowOy, shadowC)
+    } else if (obj.effects.glow.enabled) {
+      val ga = (obj.effects.glow.alpha * alpha).toInt().coerceIn(0, 255)
+      val gc = Color.argb(ga, Color.red(obj.effects.glow.color), Color.green(obj.effects.glow.color), Color.blue(obj.effects.glow.color))
+      textPaint.setShadowLayer(obj.effects.glow.blurRadius.coerceIn(2f, 48f), 0f, 0f, gc)
     }
 
     val content = obj.text.ifEmpty { "Text" }
@@ -570,6 +878,7 @@ class SceneRenderer(
 
     fillLayout.draw(canvas)
     canvas.restore()
+    textPaint.shader = null
   }
 
   private fun applyAlpha(color: Int, alpha: Int): Int {

@@ -233,6 +233,7 @@ fun LayersPanel(
             val isSelected = obj.id in state.selectedObjectIds
             LayerRowItem(
               obj = obj,
+              projectDurationMs = state.project.durationMs,
               isSelected = isSelected,
               isChild = obj.parentGroupId != null,
               onSelect = { onSelectObject(obj.id, state.multiSelectMode) },
@@ -306,6 +307,7 @@ fun LayersPanel(
 @Composable
 private fun LayerRowItem(
   obj: SceneObject,
+  projectDurationMs: Long,
   isSelected: Boolean,
   isChild: Boolean,
   onSelect: () -> Unit,
@@ -365,19 +367,30 @@ private fun LayerRowItem(
         overflow = TextOverflow.Ellipsis,
         color = if (obj.visible) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
       )
-      if (obj.track.keyframes.isNotEmpty() || obj.track.hasRecordedMotion) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-          Box(
-            modifier = Modifier
-              .size(6.dp)
-              .clip(CircleShape)
-              .background(if (obj.track.hasRecordedMotion) StudioRecordRed else StudioKeyframeAmber)
-          )
-          Text(
-            text = if (obj.track.hasRecordedMotion) "Recorded" else "${obj.track.keyframes.map { it.timeMs }.distinct().size} KF",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
+      val hasSpan = obj.startTimeMs > 0L || obj.endTimeMs != null
+      if (obj.track.keyframes.isNotEmpty() || obj.track.hasRecordedMotion || hasSpan) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+          if (obj.track.keyframes.isNotEmpty() || obj.track.hasRecordedMotion) {
+            Box(
+              modifier = Modifier
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(if (obj.track.hasRecordedMotion) StudioRecordRed else StudioKeyframeAmber)
+            )
+            Text(
+              text = if (obj.track.hasRecordedMotion) "Recorded" else "${obj.track.keyframes.map { it.timeMs }.distinct().size} KF",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          if (hasSpan) {
+            val effEnd = obj.effectiveEndTimeMs(projectDurationMs)
+            Text(
+              text = "${"%.1f".format(obj.startTimeMs / 1000f)}–${"%.1f".format(effEnd / 1000f)}s",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.primary,
+            )
+          }
         }
       }
     }

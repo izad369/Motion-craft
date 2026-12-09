@@ -1,6 +1,5 @@
 package com.example.engine
 
-import android.graphics.Color
 import com.example.model.EasingType
 import com.example.model.Keyframe
 import com.example.model.KeyframeProperty
@@ -28,6 +27,21 @@ data class EvaluatedTransform(
 )
 
 object AnimationEvaluator {
+
+  fun isObjectVisibleAt(
+    obj: SceneObject,
+    timeMs: Long,
+    projectDurationMs: Long,
+    allObjectsById: Map<String, SceneObject> = emptyMap(),
+  ): Boolean {
+    if (!obj.visible) return false
+    if (!obj.isWithinTimeRange(timeMs, projectDurationMs)) return false
+    val parentId = obj.parentGroupId ?: return true
+    val parent = allObjectsById[parentId]
+      ?.takeIf { it.type == ObjectType.GROUP && it.id != obj.id }
+      ?: return true
+    return isObjectVisibleAt(parent, timeMs, projectDurationMs, allObjectsById)
+  }
 
   fun evaluateObject(
     obj: SceneObject,

@@ -74,6 +74,7 @@ import com.example.engine.AnimationEvaluator
 import com.example.model.AnimationPreset
 import com.example.model.AspectPreset
 import com.example.model.BackgroundType
+import com.example.model.CustomMotionPreset
 import com.example.model.EasingType
 import com.example.model.GradientDirection
 import com.example.model.KeyframeProperty
@@ -129,6 +130,15 @@ fun PropertiesPanel(
   onSetShowGrid: (Boolean) -> Unit,
   onSetSnapGrid: (Boolean) -> Unit,
   onSetSnapGuides: (Boolean) -> Unit,
+  onSetObjectTimeRange: (String, Long, Long?, Boolean) -> Unit,
+  onAppearAtPlayhead: (String) -> Unit,
+  onDisappearAtPlayhead: (String) -> Unit,
+  onSaveCustomPreset: (String) -> Unit,
+  onApplyCustomPreset: (CustomMotionPreset, Long, Float) -> Unit,
+  onPreviewCustomPreset: (CustomMotionPreset) -> Unit,
+  onAdjustAppliedPresetTiming: (String, Long, Float) -> Unit,
+  onRenameCustomPreset: (String, String) -> Unit,
+  onDeleteCustomPreset: (String) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   var colorPickerTitle by remember { mutableStateOf<String?>(null) }
@@ -196,6 +206,9 @@ fun PropertiesPanel(
                 onOpenShapePicker = onOpenShapePicker,
                 onOpenStickerPicker = onOpenStickerPicker,
                 onOpenColorPicker = ::openPicker,
+                onSetTimeRange = onSetObjectTimeRange,
+                onAppearAtPlayhead = onAppearAtPlayhead,
+                onDisappearAtPlayhead = onDisappearAtPlayhead,
               )
             }
           }
@@ -218,6 +231,12 @@ fun PropertiesPanel(
               onDeleteKeyframe = onDeleteKeyframe,
               onUpdateKeyframeEasing = onUpdateKeyframeEasing,
               onApplyPreset = onApplyPreset,
+              onSaveCustomPreset = onSaveCustomPreset,
+              onApplyCustomPreset = onApplyCustomPreset,
+              onPreviewCustomPreset = onPreviewCustomPreset,
+              onAdjustAppliedPresetTiming = onAdjustAppliedPresetTiming,
+              onRenameCustomPreset = onRenameCustomPreset,
+              onDeleteCustomPreset = onDeleteCustomPreset,
               onSetLoopMode = onSetLoopMode,
               onSetSpeedMultiplier = onSetSpeedMultiplier,
               onReverseAnimation = onReverseAnimation,
@@ -282,6 +301,9 @@ private fun ObjectPropertiesEditor(
   onOpenShapePicker: () -> Unit,
   onOpenStickerPicker: () -> Unit,
   onOpenColorPicker: (String, Int, (Int) -> Unit) -> Unit,
+  onSetTimeRange: (String, Long, Long?, Boolean) -> Unit,
+  onAppearAtPlayhead: (String) -> Unit,
+  onDisappearAtPlayhead: (String) -> Unit,
 ) {
   SectionHeader("Transform")
   LabeledSlider("Position X", obj.x, -300f..(state.project.canvasWidth + 300f), "${obj.x.roundToInt()} px") { v ->
@@ -324,6 +346,17 @@ private fun ObjectPropertiesEditor(
       Text("Flip V", style = MaterialTheme.typography.labelSmall)
     }
   }
+
+  HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+  ObjectVisibilitySection(
+    obj = obj,
+    projectDurationMs = state.project.durationMs,
+    currentTimeMs = state.currentTimeMs,
+    onSetTimeRange = onSetTimeRange,
+    onAppearAtPlayhead = onAppearAtPlayhead,
+    onDisappearAtPlayhead = onDisappearAtPlayhead,
+  )
 
   HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
@@ -411,18 +444,29 @@ private fun ObjectPropertiesEditor(
           modifier = Modifier.clickable(onClick = onOpenStickerPicker),
         )
       })
-      Text("Primary Color", style = MaterialTheme.typography.labelSmall)
-      ColorSwatchRow(
-        selectedColor = obj.fillColor,
-        onSelectColor = { c -> onUpdate(true) { it.copy(fillColor = c) } },
-        onOpenCustomPicker = { onOpenColorPicker("Primary Color", obj.fillColor) { c -> onUpdate(true) { it.copy(fillColor = c) } } },
-      )
-      Text("Accent Color", style = MaterialTheme.typography.labelSmall)
-      ColorSwatchRow(
-        selectedColor = obj.strokeColor,
-        onSelectColor = { c -> onUpdate(true) { it.copy(strokeColor = c) } },
-        onOpenCustomPicker = { onOpenColorPicker("Accent Color", obj.strokeColor) { c -> onUpdate(true) { it.copy(strokeColor = c) } } },
-      )
+      if (obj.customStickerFileName != null) {
+        Text(
+          "Custom Transparent Sticker (PNG / WebP) preserving alpha transparency.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedButton(onClick = onOpenStickerPicker, modifier = Modifier.fillMaxWidth()) {
+          Text("Choose from Sticker Library", style = MaterialTheme.typography.labelSmall)
+        }
+      } else {
+        Text("Primary Color", style = MaterialTheme.typography.labelSmall)
+        ColorSwatchRow(
+          selectedColor = obj.fillColor,
+          onSelectColor = { c -> onUpdate(true) { it.copy(fillColor = c) } },
+          onOpenCustomPicker = { onOpenColorPicker("Primary Color", obj.fillColor) { c -> onUpdate(true) { it.copy(fillColor = c) } } },
+        )
+        Text("Accent Color", style = MaterialTheme.typography.labelSmall)
+        ColorSwatchRow(
+          selectedColor = obj.strokeColor,
+          onSelectColor = { c -> onUpdate(true) { it.copy(strokeColor = c) } },
+          onOpenCustomPicker = { onOpenColorPicker("Accent Color", obj.strokeColor) { c -> onUpdate(true) { it.copy(strokeColor = c) } } },
+        )
+      }
     }
 
     ObjectType.TEXT -> {
@@ -542,6 +586,14 @@ private fun ObjectPropertiesEditor(
       Text("Transforms applied to this group animate all child layers together.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
   }
+
+  if (obj.type != ObjectType.GROUP) {
+    VisualEffectsSection(
+      obj = obj,
+      onUpdate = onUpdate,
+      onOpenColorPicker = onOpenColorPicker,
+    )
+  }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -563,6 +615,12 @@ private fun AnimateInspectorTab(
   onDeleteKeyframe: (String, String) -> Unit,
   onUpdateKeyframeEasing: (String, String, EasingType) -> Unit,
   onApplyPreset: (AnimationPreset, Long) -> Unit,
+  onSaveCustomPreset: (String) -> Unit,
+  onApplyCustomPreset: (CustomMotionPreset, Long, Float) -> Unit,
+  onPreviewCustomPreset: (CustomMotionPreset) -> Unit,
+  onAdjustAppliedPresetTiming: (String, Long, Float) -> Unit,
+  onRenameCustomPreset: (String, String) -> Unit,
+  onDeleteCustomPreset: (String) -> Unit,
   onSetLoopMode: (String, LoopMode) -> Unit,
   onSetSpeedMultiplier: (String, Float) -> Unit,
   onReverseAnimation: (String) -> Unit,
@@ -796,8 +854,22 @@ private fun AnimateInspectorTab(
 
   HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-  // 4. All 17 Animation Presets
-  SectionHeader("Animation Presets")
+  // 4. Custom Reusable Motion Presets Library
+  CustomPresetsLibrarySection(
+    obj = obj,
+    customPresets = state.customPresets,
+    onSaveAsPreset = onSaveCustomPreset,
+    onApplyPreset = onApplyCustomPreset,
+    onPreviewPreset = onPreviewCustomPreset,
+    onAdjustAppliedTiming = onAdjustAppliedPresetTiming,
+    onRenamePreset = onRenameCustomPreset,
+    onDeletePreset = onDeleteCustomPreset,
+  )
+
+  HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+  // 5. All 17 Animation Presets
+  SectionHeader("Built-in Animation Presets")
   LabeledSlider("Preset Duration", presetDurationMs, 300f..3500f, "%.1fs".format(presetDurationMs / 1000f)) {
     presetDurationMs = it
   }

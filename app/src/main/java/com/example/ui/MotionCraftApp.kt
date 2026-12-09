@@ -84,6 +84,22 @@ fun MotionCraftApp(viewModel: StudioViewModel) {
     onResult = { uri -> uri?.let { viewModel.importMediaObject(it) } },
   )
 
+  // Zero-permission Document Picker for Audio files (MP3, WAV, AAC, M4A, OGG)
+  val audioPicker = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+    onResult = { uri -> uri?.let { viewModel.importAudioFromUri(it) } },
+  )
+
+  // Zero-permission Document Picker for Transparent PNG / WebP Custom Stickers
+  val customStickerPicker = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+    onResult = { uri -> uri?.let { viewModel.importCustomStickerFromUri(it) } },
+  )
+
+  val launchAudioPicker: () -> Unit = {
+    audioPicker.launch(arrayOf("audio/mpeg", "audio/wav", "audio/x-wav", "audio/aac", "audio/mp4", "audio/ogg", "audio/*"))
+  }
+
   MotionCraftTheme(darkTheme = state.darkTheme) {
     Surface(
       color = MaterialTheme.colorScheme.background,
@@ -111,6 +127,7 @@ fun MotionCraftApp(viewModel: StudioViewModel) {
           onAddText = { viewModel.addTextObject() },
           onOpenShapePicker = { showShapePicker = true },
           onOpenStickerPicker = { showStickerPicker = true },
+          onImportAudio = launchAudioPicker,
           onToggleDrawPathMode = {
             viewModel.setCanvasToolMode(
               if (state.canvasToolMode == CanvasToolMode.DRAW_PATH) CanvasToolMode.SELECT
@@ -287,6 +304,15 @@ fun MotionCraftApp(viewModel: StudioViewModel) {
                   onSetShowGrid = viewModel::setGridEnabled,
                   onSetSnapGrid = viewModel::setSnapToGrid,
                   onSetSnapGuides = viewModel::setSnapToGuides,
+                  onSetObjectTimeRange = viewModel::setObjectTimeRange,
+                  onAppearAtPlayhead = viewModel::setObjectAppearAtPlayhead,
+                  onDisappearAtPlayhead = viewModel::setObjectDisappearAtPlayhead,
+                  onSaveCustomPreset = { presetName -> viewModel.saveRecordedMotionAsPreset(presetName) },
+                  onApplyCustomPreset = viewModel::applyCustomMotionPreset,
+                  onPreviewCustomPreset = viewModel::previewCustomMotionPreset,
+                  onAdjustAppliedPresetTiming = viewModel::adjustAppliedPresetTiming,
+                  onRenameCustomPreset = viewModel::renameCustomPreset,
+                  onDeleteCustomPreset = viewModel::deleteCustomPreset,
                   modifier = Modifier.width(if (isWideWorkspace) state.rightPanelWidthDp.dp else 245.dp),
                 )
               }
@@ -328,6 +354,17 @@ fun MotionCraftApp(viewModel: StudioViewModel) {
                 onSelectKeyframeTime = viewModel::selectKeyframeTime,
                 onMoveKeyframesAtTime = viewModel::moveKeyframesAtTime,
                 onDeleteKeyframesAtTime = viewModel::deleteKeyframesAtTime,
+                onToggleInsertAtPlayhead = viewModel::toggleInsertAtPlayhead,
+                onSetObjectTimeRange = viewModel::setObjectTimeRange,
+                onAppearAtPlayhead = viewModel::setObjectAppearAtPlayhead,
+                onDisappearAtPlayhead = viewModel::setObjectDisappearAtPlayhead,
+                onImportAudio = launchAudioPicker,
+                onSelectAudioClip = viewModel::selectAudioClip,
+                onMoveAudioClip = viewModel::moveAudioClip,
+                onTrimAudioClip = viewModel::trimAudioClip,
+                onSetAudioVolume = viewModel::setAudioClipVolume,
+                onToggleAudioMute = viewModel::toggleAudioClipMute,
+                onDeleteAudioClip = viewModel::deleteAudioClip,
                 onCollapseTimeline = viewModel::toggleTimeline,
                 modifier = Modifier.height(state.timelineHeightDp.dp),
               )
@@ -399,8 +436,14 @@ fun MotionCraftApp(viewModel: StudioViewModel) {
 
       if (showStickerPicker) {
         StickerPickerDialog(
+          customStickers = state.customStickers,
+          customStickersDir = viewModel.repository.customStickersDir,
           onDismiss = { showStickerPicker = false },
           onSelectSticker = { kind -> viewModel.addStickerObject(kind) },
+          onSelectCustomSticker = { sticker -> viewModel.addCustomStickerToScene(sticker) },
+          onImportCustomSticker = { customStickerPicker.launch(arrayOf("image/png", "image/webp")) },
+          onRenameCustomSticker = viewModel::renameCustomSticker,
+          onDeleteCustomSticker = viewModel::deleteCustomSticker,
         )
       }
 

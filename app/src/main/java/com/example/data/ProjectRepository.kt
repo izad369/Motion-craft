@@ -5,21 +5,30 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.example.engine.AudioProcessor
+import com.example.engine.MotionRecorderProcessor
 import com.example.engine.SceneRenderer
 import com.example.model.AnimationPreset
 import com.example.model.AnimationTrack
 import com.example.model.AspectPreset
+import com.example.model.AudioTrackClip
 import com.example.model.BackgroundType
+import com.example.model.CustomMotionPreset
+import com.example.model.CustomSticker
+import com.example.model.EasingType
 import com.example.model.GradientDirection
+import com.example.model.Keyframe
+import com.example.model.KeyframeProperty
 import com.example.model.LoopMode
 import com.example.model.ObjectType
+import com.example.model.ProjectSummary
 import com.example.model.SceneBackground
 import com.example.model.SceneObject
 import com.example.model.SceneProject
 import com.example.model.ShapeKind
 import com.example.model.StickerKind
 import com.example.model.TextAlignOption
-import com.example.engine.MotionRecorderProcessor
+import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.Dispatchers
@@ -27,6 +36,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
+import kotlin.math.max
 
 data class ImportedAssetInfo(
   val fileName: String,
@@ -35,51 +45,228 @@ data class ImportedAssetInfo(
   val height: Int,
 )
 
+@JsonClass(generateAdapter = true)
+data class CustomMotionPresetList(
+  val presets: List<CustomMotionPreset> = emptyList(),
+)
+
+@JsonClass(generateAdapter = true)
+data class CustomStickerList(
+  val stickers: List<CustomSticker> = emptyList(),
+)
+
+@JsonClass(generateAdapter = true)
+data class ProjectSummaryList(
+  val lastOpenedId: String? = null,
+  val darkTheme: Boolean = true,
+)
+
+object MotionCraftSerializer {
+  val moshi: Moshi = Moshi.Builder()
+    .addLast(KotlinJsonAdapterFactory())
+    .build()
+
+  val projectAdapter = moshi.adapter(SceneProject::class.java)
+  val summaryAdapter = moshi.adapter(ProjectSummaryList::class.java)
+  val customPresetListAdapter = moshi.adapter(CustomMotionPresetList::class.java)
+  val customStickerListAdapter = moshi.adapter(CustomStickerList::class.java)
+
+  fun projectToJson(project: SceneProject): String = projectAdapter.toJson(project)
+  fun projectFromJson(json: String): SceneProject? = runCatching { projectAdapter.fromJson(json) }.getOrNull()
+
+  fun customPresetsToJson(list: List<CustomMotionPreset>): String =
+    customPresetListAdapter.toJson(CustomMotionPresetList(list))
+
+  fun customPresetsFromJson(json: String): List<CustomMotionPreset> =
+    runCatching { customPresetListAdapter.fromJson(json)?.presets }.getOrNull() ?: emptyList()
+
+  fun customStickersToJson(list: List<CustomSticker>): String =
+    customStickerListAdapter.toJson(CustomStickerList(list))
+
+  fun customStickersFromJson(json: String): List<CustomSticker> =
+    runCatching { customStickerListAdapter.fromJson(json)?.stickers }.getOrNull() ?: emptyList()
+}
+
 class ProjectRepository(
   private val context: Context,
 ) {
-  private val moshi = Moshi.Builder()
-    .addLast(KotlinJsonAdapterFactory())
-    .build()
-  private val projectAdapter = moshi.adapter(SceneProject::class.java)
-  private val summaryAdapter = moshi.adapter(ProjectSummaryList::class.java)
-
-  @com.squareup.moshi.JsonClass(generateAdapter = true)
-  data class ProjectSummaryList(
-    val lastOpenedId: String? = null,
-    val darkTheme: Boolean = true,
-  )
-
   private val projectsRoot: File
     get() = File(context.filesDir, "projects").apply { mkdirs() }
 
   private val prefsFile: File
     get() = File(context.filesDir, "studio_prefs.json")
 
+  private val customPresetsFile: File
+    get() = File(context.filesDir, "custom_presets.json")
+
+  val customStickersDir: File
+    get() = File(context.filesDir, "custom_stickers").apply { mkdirs() }
+
+  private val customStickersIndexFile: File
+    get() = File(customStickersDir, "stickers.json")
+
   fun getProjectDir(projectId: String): File =
     File(projectsRoot, projectId).apply {
       mkdirs()
       File(this, "assets").mkdirs()
+      File(this, "audio").mkdirs()
     }
 
   suspend fun loadPreferences(): ProjectSummaryList = withContext(Dispatchers.IO) {
     if (!prefsFile.exists()) return@withContext ProjectSummaryList()
-    runCatching { summaryAdapter.fromJson(prefsFile.readText()) }.getOrNull() ?: ProjectSummaryList()
+    runCatching { MotionCraftSerializer.summaryAdapter.fromJson(prefsFile.readText()) }.getOrNull() ?: ProjectSummaryList()
   }
 
   suspend fun savePreferences(prefs: ProjectSummaryList) = withContext(Dispatchers.IO) {
-    runCatching { prefsFile.writeText(summaryAdapter.toJson(prefs)) }
+    runCatching { prefsFile.writeText(MotionCraftSerializer.summaryAdapter.toJson(prefs)) }
   }
 
-  suspend fun listRecentProjects(): List<com.example.model.ProjectSummary> = withContext(Dispatchers.IO) {
+  // --- Custom Motion Presets Library ---
+
+  suspend fun loadCustomPresets(): List<CustomMotionPreset> = withContext(Dispatchers.IO) {
+    if (!customPresetsFile.exists()) return@withContext emptyList()
+    MotionCraftSerializer.customPresetsFromJson(customPresetsFile.readText())
+      .sortedByDescending { it.createdAt }
+  }
+
+  suspend fun saveCustomPresets(presets: List<CustomMotionPreset>) = withContext(Dispatchers.IO) {
+    val tmp = File(context.filesDir, "custom_presets.json.tmp")
+    tmp.writeText(MotionCraftSerializer.customPresetsToJson(presets))
+    tmp.renameTo(customPresetsFile)
+  }
+
+  // --- Custom Sticker Library ---
+
+  suspend fun loadCustomStickers(): List<CustomSticker> = withContext(Dispatchers.IO) {
+    if (!customStickersIndexFile.exists()) return@withContext emptyList()
+    MotionCraftSerializer.customStickersFromJson(customStickersIndexFile.readText())
+      .filter { File(customStickersDir, it.fileName).exists() }
+      .sortedByDescending { it.createdAt }
+  }
+
+  suspend fun saveCustomStickers(stickers: List<CustomSticker>) = withContext(Dispatchers.IO) {
+    val tmp = File(customStickersDir, "stickers.json.tmp")
+    tmp.writeText(MotionCraftSerializer.customStickersToJson(stickers))
+    tmp.renameTo(customStickersIndexFile)
+  }
+
+  suspend fun importCustomSticker(uri: Uri, preferredName: String? = null): Result<CustomSticker> = withContext(Dispatchers.IO) {
+    runCatching {
+      val resolver = context.contentResolver
+      val mime = resolver.getType(uri) ?: ""
+      val origName = queryFileName(uri) ?: "Sticker"
+      val baseName = (preferredName ?: origName.substringBeforeLast('.')).trim().ifBlank { "Custom Sticker" }
+      val isWebp = mime.contains("webp", ignoreCase = true) || origName.endsWith(".webp", ignoreCase = true)
+      val ext = if (isWebp) "webp" else "png"
+      val fileName = "sticker_${UUID.randomUUID().toString().take(8)}.$ext"
+      val destFile = File(customStickersDir, fileName)
+
+      resolver.openInputStream(uri)?.use { inp ->
+        FileOutputStream(destFile).use { out -> inp.copyTo(out) }
+      } ?: error("Cannot read selected sticker file")
+
+      val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+      BitmapFactory.decodeFile(destFile.absolutePath, opts)
+      require(opts.outWidth > 0 && opts.outHeight > 0) { "Invalid image file for sticker" }
+
+      var finalW = opts.outWidth
+      var finalH = opts.outHeight
+      var finalFileName = fileName
+
+      // Downscale oversized stickers cleanly while preserving full ARGB alpha channel
+      if (max(finalW, finalH) > 1024) {
+        val decoded = BitmapFactory.decodeFile(
+          destFile.absolutePath,
+          BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 },
+        )
+        if (decoded != null) {
+          val scale = 1024f / max(decoded.width, decoded.height).toFloat()
+          finalW = (decoded.width * scale).toInt().coerceAtLeast(1)
+          finalH = (decoded.height * scale).toInt().coerceAtLeast(1)
+          val scaled = Bitmap.createScaledBitmap(decoded, finalW, finalH, true)
+          val pngName = "sticker_${UUID.randomUUID().toString().take(8)}.png"
+          val pngFile = File(customStickersDir, pngName)
+          FileOutputStream(pngFile).use { fos ->
+            scaled.compress(Bitmap.CompressFormat.PNG, 100, fos)
+          }
+          scaled.recycle()
+          decoded.recycle()
+          destFile.delete()
+          finalFileName = pngName
+        }
+      }
+
+      val sticker = CustomSticker(
+        name = baseName.take(28),
+        fileName = finalFileName,
+        width = finalW,
+        height = finalH,
+      )
+      val updated = listOf(sticker) + loadCustomStickers()
+      saveCustomStickers(updated)
+      sticker
+    }
+  }
+
+  suspend fun deleteCustomStickerFile(fileName: String) = withContext(Dispatchers.IO) {
+    runCatching { File(customStickersDir, fileName).delete() }
+    Unit
+  }
+
+  // --- Audio Import ---
+
+  suspend fun importAudioToProject(projectId: String, uri: Uri): Result<AudioTrackClip> = withContext(Dispatchers.IO) {
+    runCatching {
+      val resolver = context.contentResolver
+      val mime = resolver.getType(uri) ?: ""
+      val origName = queryFileName(uri) ?: "Audio Clip"
+      val ext = when {
+        mime.contains("mpeg", true) || origName.endsWith(".mp3", true) -> "mp3"
+        mime.contains("wav", true) || origName.endsWith(".wav", true) -> "wav"
+        mime.contains("aac", true) || origName.endsWith(".aac", true) -> "aac"
+        mime.contains("mp4", true) || origName.endsWith(".m4a", true) -> "m4a"
+        mime.contains("ogg", true) || origName.endsWith(".ogg", true) -> "ogg"
+        else -> origName.substringAfterLast('.', "m4a").take(6)
+      }
+      val audioDir = File(getProjectDir(projectId), "audio").apply { mkdirs() }
+      val destName = "audio_${UUID.randomUUID().toString().take(8)}.$ext"
+      val destFile = File(audioDir, destName)
+
+      resolver.openInputStream(uri)?.use { inp ->
+        FileOutputStream(destFile).use { out -> inp.copyTo(out) }
+      } ?: error("Cannot open selected audio file")
+
+      val decoded = AudioProcessor.decodeAudioAsset(destFile, audioDir, destName).getOrElse { err ->
+        destFile.delete()
+        throw err
+      }
+
+      val cleanName = origName.substringBeforeLast('.').trim().ifBlank { "Audio Track" }.take(28)
+      AudioTrackClip(
+        name = cleanName,
+        assetFileName = destName,
+        durationMs = decoded.durationMs,
+        timelineStartMs = 0L,
+        trimStartMs = 0L,
+        trimEndMs = decoded.durationMs,
+        volume = 1f,
+        muted = false,
+        waveformPeaks = decoded.waveformPeaks,
+      )
+    }
+  }
+
+  // --- Projects CRUD ---
+
+  suspend fun listRecentProjects(): List<ProjectSummary> = withContext(Dispatchers.IO) {
     val dirs = projectsRoot.listFiles { f -> f.isDirectory } ?: return@withContext emptyList()
     dirs.mapNotNull { dir ->
       val jsonFile = File(dir, "project.json")
       if (!jsonFile.exists()) return@mapNotNull null
       runCatching {
-        val p = projectAdapter.fromJson(jsonFile.readText()) ?: return@mapNotNull null
+        val p = MotionCraftSerializer.projectFromJson(jsonFile.readText()) ?: return@mapNotNull null
         val thumb = File(dir, "thumbnail.png")
-        com.example.model.ProjectSummary(
+        ProjectSummary(
           id = p.id,
           name = p.name,
           updatedAt = p.updatedAt,
@@ -101,7 +288,7 @@ class ProjectRepository(
     val dir = getProjectDir(updated.id)
     val jsonFile = File(dir, "project.json")
     val tmpFile = File(dir, "project.json.tmp")
-    tmpFile.writeText(projectAdapter.toJson(updated))
+    tmpFile.writeText(MotionCraftSerializer.projectToJson(updated))
     tmpFile.renameTo(jsonFile)
 
     if (renderer != null) {
@@ -131,7 +318,7 @@ class ProjectRepository(
   suspend fun loadProject(projectId: String): SceneProject? = withContext(Dispatchers.IO) {
     val file = File(getProjectDir(projectId), "project.json")
     if (!file.exists()) return@withContext null
-    runCatching { projectAdapter.fromJson(file.readText()) }.getOrNull()
+    MotionCraftSerializer.projectFromJson(file.readText())
   }
 
   suspend fun duplicateProject(
@@ -142,11 +329,13 @@ class ProjectRepository(
     val newId = UUID.randomUUID().toString()
     val srcDir = getProjectDir(source.id)
     val dstDir = getProjectDir(newId)
-    val srcAssets = File(srcDir, "assets")
-    val dstAssets = File(dstDir, "assets")
-    if (srcAssets.exists()) {
-      srcAssets.listFiles()?.forEach { f ->
-        if (f.isFile) f.copyTo(File(dstAssets, f.name), overwrite = true)
+    listOf("assets", "audio").forEach { sub ->
+      val srcSub = File(srcDir, sub)
+      val dstSub = File(dstDir, sub).apply { mkdirs() }
+      if (srcSub.exists()) {
+        srcSub.listFiles()?.forEach { f ->
+          if (f.isFile) f.copyTo(File(dstSub, f.name), overwrite = true)
+        }
       }
     }
     val copy = source.copy(
@@ -262,15 +451,15 @@ class ProjectRepository(
       obj.copy(
         track = AnimationTrack(
           keyframes = listOf(
-            com.example.model.Keyframe(timeMs = 0L, property = com.example.model.KeyframeProperty.X, value = 240f, easing = com.example.model.EasingType.SMOOTH),
-            com.example.model.Keyframe(timeMs = 0L, property = com.example.model.KeyframeProperty.Y, value = 480f, easing = com.example.model.EasingType.SMOOTH),
-            com.example.model.Keyframe(timeMs = 0L, property = com.example.model.KeyframeProperty.ROTATION, value = 36f, easing = com.example.model.EasingType.SMOOTH),
-            com.example.model.Keyframe(timeMs = 1800L, property = com.example.model.KeyframeProperty.X, value = 640f, easing = com.example.model.EasingType.SMOOTH),
-            com.example.model.Keyframe(timeMs = 1800L, property = com.example.model.KeyframeProperty.Y, value = 290f, easing = com.example.model.EasingType.SMOOTH),
-            com.example.model.Keyframe(timeMs = 1800L, property = com.example.model.KeyframeProperty.ROTATION, value = 48f, easing = com.example.model.EasingType.SMOOTH),
-            com.example.model.Keyframe(timeMs = 3600L, property = com.example.model.KeyframeProperty.X, value = 1040f, easing = com.example.model.EasingType.SMOOTH),
-            com.example.model.Keyframe(timeMs = 3600L, property = com.example.model.KeyframeProperty.Y, value = 420f, easing = com.example.model.EasingType.SMOOTH),
-            com.example.model.Keyframe(timeMs = 3600L, property = com.example.model.KeyframeProperty.ROTATION, value = 20f, easing = com.example.model.EasingType.SMOOTH),
+            Keyframe(timeMs = 0L, property = KeyframeProperty.X, value = 240f, easing = EasingType.SMOOTH),
+            Keyframe(timeMs = 0L, property = KeyframeProperty.Y, value = 480f, easing = EasingType.SMOOTH),
+            Keyframe(timeMs = 0L, property = KeyframeProperty.ROTATION, value = 36f, easing = EasingType.SMOOTH),
+            Keyframe(timeMs = 1800L, property = KeyframeProperty.X, value = 640f, easing = EasingType.SMOOTH),
+            Keyframe(timeMs = 1800L, property = KeyframeProperty.Y, value = 290f, easing = EasingType.SMOOTH),
+            Keyframe(timeMs = 1800L, property = KeyframeProperty.ROTATION, value = 48f, easing = EasingType.SMOOTH),
+            Keyframe(timeMs = 3600L, property = KeyframeProperty.X, value = 1040f, easing = EasingType.SMOOTH),
+            Keyframe(timeMs = 3600L, property = KeyframeProperty.Y, value = 420f, easing = EasingType.SMOOTH),
+            Keyframe(timeMs = 3600L, property = KeyframeProperty.ROTATION, value = 20f, easing = EasingType.SMOOTH),
           ),
           loopMode = LoopMode.PING_PONG,
         )

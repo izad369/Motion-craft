@@ -102,6 +102,67 @@ enum class TextAlignOption(val label: String) {
   RIGHT("Right"),
 }
 
+enum class OutlineDashStyle(val label: String) {
+  SOLID("Solid"),
+  DASHED("Dashed"),
+  DOTTED("Dotted"),
+}
+
+@JsonClass(generateAdapter = true)
+data class GradientFillConfig(
+  val enabled: Boolean = false,
+  val colors: List<Int> = listOf(0xFF38BDF8.toInt(), 0xFF6366F1.toInt()),
+  val stops: List<Float> = listOf(0f, 1f),
+  val angleDeg: Float = 45f,
+  val isRadial: Boolean = false,
+)
+
+@JsonClass(generateAdapter = true)
+data class BevelEffect(
+  val enabled: Boolean = false,
+  val depth: Float = 8f,
+  val lightAngleDeg: Float = 315f,
+  val highlightIntensity: Float = 0.65f,
+  val shadowIntensity: Float = 0.55f,
+)
+
+@JsonClass(generateAdapter = true)
+data class GlowEffect(
+  val enabled: Boolean = false,
+  val color: Int = 0xFF38BDF8.toInt(),
+  val intensity: Float = 0.85f,
+  val blurRadius: Float = 24f,
+  val alpha: Float = 0.75f,
+)
+
+@JsonClass(generateAdapter = true)
+data class ShadowEffect(
+  val enabled: Boolean = false,
+  val color: Int = 0xFF000000.toInt(),
+  val blurRadius: Float = 16f,
+  val offsetX: Float = 8f,
+  val offsetY: Float = 10f,
+  val alpha: Float = 0.55f,
+)
+
+@JsonClass(generateAdapter = true)
+data class ReflectionEffect(
+  val enabled: Boolean = false,
+  val alpha: Float = 0.38f,
+  val gapPx: Float = 6f,
+  val heightRatio: Float = 0.55f,
+)
+
+@JsonClass(generateAdapter = true)
+data class ShapeEffects(
+  val gradient: GradientFillConfig = GradientFillConfig(),
+  val bevel: BevelEffect = BevelEffect(),
+  val glow: GlowEffect = GlowEffect(),
+  val shadow: ShadowEffect = ShadowEffect(),
+  val reflection: ReflectionEffect = ReflectionEffect(),
+  val outlineDashStyle: OutlineDashStyle = OutlineDashStyle.SOLID,
+)
+
 @JsonClass(generateAdapter = true)
 data class NormalizedPoint(
   val x: Float,
@@ -180,6 +241,56 @@ data class AnimationTrack(
 )
 
 @JsonClass(generateAdapter = true)
+data class RelativeKeyframe(
+  val offsetMs: Long,
+  val property: KeyframeProperty,
+  val deltaValue: Float = 0f,
+  val factorValue: Float = 1f,
+  val easing: EasingType = EasingType.SMOOTH,
+  val isRecorded: Boolean = true,
+)
+
+@JsonClass(generateAdapter = true)
+data class CustomMotionPreset(
+  val id: String = UUID.randomUUID().toString(),
+  val name: String,
+  val createdAt: Long = System.currentTimeMillis(),
+  val durationMs: Long,
+  val relativeKeyframes: List<RelativeKeyframe> = emptyList(),
+  val previewPath: List<NormalizedPoint> = emptyList(),
+)
+
+@JsonClass(generateAdapter = true)
+data class CustomSticker(
+  val id: String = UUID.randomUUID().toString(),
+  val name: String,
+  val fileName: String,
+  val width: Int,
+  val height: Int,
+  val createdAt: Long = System.currentTimeMillis(),
+)
+
+@JsonClass(generateAdapter = true)
+data class AudioTrackClip(
+  val id: String = UUID.randomUUID().toString(),
+  val name: String,
+  val assetFileName: String,
+  val durationMs: Long,
+  val timelineStartMs: Long = 0L,
+  val trimStartMs: Long = 0L,
+  val trimEndMs: Long = durationMs,
+  val volume: Float = 1f,
+  val muted: Boolean = false,
+  val waveformPeaks: List<Float> = emptyList(),
+) {
+  val activeDurationMs: Long
+    get() = (trimEndMs - trimStartMs).coerceAtLeast(100L)
+
+  val timelineEndMs: Long
+    get() = timelineStartMs + activeDurationMs
+}
+
+@JsonClass(generateAdapter = true)
 data class SceneObject(
   val id: String = UUID.randomUUID().toString(),
   val name: String,
@@ -199,6 +310,9 @@ data class SceneObject(
   val parentGroupId: String? = null,
   val flipH: Boolean = false,
   val flipV: Boolean = false,
+  // Timeline Visibility Window
+  val startTimeMs: Long = 0L,
+  val endTimeMs: Long? = null, // null = visible until project duration
   // Image / GIF normalized crop (0f..1f)
   val cropLeft: Float = 0f,
   val cropTop: Float = 0f,
@@ -216,8 +330,11 @@ data class SceneObject(
   val starPoints: Int = 5,
   val customPoints: List<NormalizedPoint> = emptyList(),
   val customPathClosed: Boolean = true,
-  // Sticker
+  // Advanced Shape Effects
+  val effects: ShapeEffects = ShapeEffects(),
+  // Sticker (built-in vector OR imported custom PNG/WebP)
   val stickerKind: StickerKind = StickerKind.ROCKET,
+  val customStickerFileName: String? = null,
   // Text styling
   val text: String = "MotionCraft",
   val fontId: String = "space_grotesk",
@@ -239,7 +356,21 @@ data class SceneObject(
   val textBgCornerRadius: Float = 16f,
   // Animation track
   val track: AnimationTrack = AnimationTrack(),
-)
+  // Applied custom preset metadata for post-apply timing tweaks
+  val appliedCustomPresetId: String? = null,
+  val appliedPresetStartMs: Long = 0L,
+  val appliedPresetDurationMs: Long? = null,
+) {
+  fun effectiveEndTimeMs(projectDurationMs: Long): Long {
+    val end = endTimeMs ?: projectDurationMs
+    return end.coerceIn(startTimeMs, projectDurationMs)
+  }
+
+  fun isWithinTimeRange(timeMs: Long, projectDurationMs: Long): Boolean {
+    val end = endTimeMs ?: projectDurationMs
+    return timeMs in startTimeMs..end
+  }
+}
 
 @JsonClass(generateAdapter = true)
 data class SceneProject(
@@ -254,6 +385,7 @@ data class SceneProject(
   val fps: Int = 30,
   val background: SceneBackground = SceneBackground(),
   val objects: List<SceneObject> = emptyList(),
+  val audioClips: List<AudioTrackClip> = emptyList(),
 )
 
 @JsonClass(generateAdapter = true)

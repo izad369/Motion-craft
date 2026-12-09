@@ -31,7 +31,9 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -74,6 +76,7 @@ import com.example.engine.MediaExporter
 import com.example.engine.Mp4ExportConfig
 import com.example.engine.StickerRenderer
 import com.example.model.AspectPreset
+import com.example.model.CustomSticker
 import com.example.model.ProjectSummary
 import com.example.model.SceneProject
 import com.example.model.ShapeKind
@@ -82,6 +85,7 @@ import com.example.ui.theme.StudioSuccessGreen
 import com.example.ui.theme.StudioWarningOrange
 import com.example.viewmodel.ExportUiState
 import com.example.viewmodel.formatTimeMs
+import java.io.File
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
@@ -409,53 +413,186 @@ fun ShapePickerDialog(
 
 @Composable
 fun StickerPickerDialog(
+  customStickers: List<CustomSticker>,
+  customStickersDir: File,
   onDismiss: () -> Unit,
   onSelectSticker: (StickerKind) -> Unit,
+  onSelectCustomSticker: (CustomSticker) -> Unit,
+  onImportCustomSticker: () -> Unit,
+  onRenameCustomSticker: (String, String) -> Unit,
+  onDeleteCustomSticker: (String) -> Unit,
 ) {
   val previewPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
+  var selectedTab by remember { mutableIntStateOf(0) }
+  var renameTarget by remember { mutableStateOf<CustomSticker?>(null) }
+
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("Add Sticker / Visual Asset") },
+    title = { Text("Sticker & Visual Asset Library") },
     text = {
-      LazyVerticalGrid(
-        columns = GridCells.Fixed(4),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.width(480.dp).heightIn(max = 390.dp),
+      Column(
+        modifier = Modifier.width(520.dp).heightIn(max = 440.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
-        items(StickerKind.entries) { kind ->
-          Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            modifier = Modifier
-              .clickable {
-                onSelectSticker(kind)
-                onDismiss()
-              },
+        TabRow(selectedTabIndex = selectedTab) {
+          Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Built-in (${StickerKind.entries.size})") })
+          Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("My Stickers (${customStickers.size})") })
+        }
+
+        if (selectedTab == 0) {
+          LazyVerticalGrid(
+            columns = GridCells.Fixed(4),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.weight(1f),
           ) {
-            Column(
-              modifier = Modifier.padding(8.dp),
-              horizontalAlignment = Alignment.CenterHorizontally,
-              verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-              Canvas(modifier = Modifier.size(44.dp)) {
-                drawIntoCanvas { canvas ->
-                  val nc = canvas.nativeCanvas
-                  nc.save()
-                  nc.translate(size.width / 2f, size.height / 2f)
-                  StickerRenderer.drawSticker(
-                    canvas = nc,
-                    kind = kind,
-                    w = size.width * 0.9f,
-                    h = size.height * 0.9f,
-                    primaryColor = 0xFFFF3B5C.toInt(),
-                    accentColor = 0xFF38BDF8.toInt(),
-                    paint = previewPaint,
-                  )
-                  nc.restore()
+            items(StickerKind.entries) { kind ->
+              Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier
+                  .clickable {
+                    onSelectSticker(kind)
+                    onDismiss()
+                  },
+              ) {
+                Column(
+                  modifier = Modifier.padding(8.dp),
+                  horizontalAlignment = Alignment.CenterHorizontally,
+                  verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                  Canvas(modifier = Modifier.size(44.dp)) {
+                    drawIntoCanvas { canvas ->
+                      val nc = canvas.nativeCanvas
+                      nc.save()
+                      nc.translate(size.width / 2f, size.height / 2f)
+                      StickerRenderer.drawSticker(
+                        canvas = nc,
+                        kind = kind,
+                        w = size.width * 0.9f,
+                        h = size.height * 0.9f,
+                        primaryColor = 0xFFFF3B5C.toInt(),
+                        accentColor = 0xFF38BDF8.toInt(),
+                        paint = previewPaint,
+                      )
+                      nc.restore()
+                    }
+                  }
+                  Text(kind.label, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
               }
-              Text(kind.label, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+          }
+        } else {
+          Button(
+            onClick = onImportCustomSticker,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(17.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Import Transparent PNG / WebP Sticker", style = MaterialTheme.typography.labelMedium)
+          }
+
+          if (customStickers.isEmpty()) {
+            Box(
+              modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                .padding(20.dp),
+              contentAlignment = Alignment.Center,
+            ) {
+              Text(
+                "No custom stickers yet. Import transparent PNG or WebP images to build a reusable personal sticker library across all projects.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          } else {
+            LazyVerticalGrid(
+              columns = GridCells.Fixed(3),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              modifier = Modifier.weight(1f),
+            ) {
+              items(customStickers, key = { it.id }) { sticker ->
+                val bmp = remember(sticker.fileName) {
+                  runCatching {
+                    BitmapFactory.decodeFile(
+                      File(customStickersDir, sticker.fileName).absolutePath,
+                      BitmapFactory.Options().apply { inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888 },
+                    )
+                  }.getOrNull()
+                }
+                Surface(
+                  shape = RoundedCornerShape(10.dp),
+                  color = MaterialTheme.colorScheme.surfaceVariant,
+                  modifier = Modifier
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
+                    .clickable {
+                      onSelectCustomSticker(sticker)
+                      onDismiss()
+                    },
+                ) {
+                  Column(
+                    modifier = Modifier.padding(8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                  ) {
+                    Box(
+                      modifier = Modifier
+                        .fillMaxWidth()
+                        .height(72.dp)
+                        .clip(RoundedCornerShape(8.dp)),
+                      contentAlignment = Alignment.Center,
+                    ) {
+                      // Checkerboard background to verify PNG/WebP transparency
+                      Canvas(modifier = Modifier.matchParentSize()) {
+                        val step = 10.dp.toPx()
+                        val cols = (size.width / step).toInt() + 1
+                        val rows = (size.height / step).toInt() + 1
+                        for (r in 0..rows) {
+                          for (c in 0..cols) {
+                            drawRect(
+                              color = if ((r + c) % 2 == 0) Color(0xFFCBD5E1) else Color(0xFF94A3B8),
+                              topLeft = androidx.compose.ui.geometry.Offset(c * step, r * step),
+                              size = androidx.compose.ui.geometry.Size(step, step),
+                            )
+                          }
+                        }
+                      }
+                      if (bmp != null) {
+                        Image(
+                          bitmap = bmp.asImageBitmap(),
+                          contentDescription = sticker.name,
+                          contentScale = ContentScale.Fit,
+                          modifier = Modifier.size(64.dp),
+                        )
+                      }
+                    }
+                    Row(
+                      modifier = Modifier.fillMaxWidth(),
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                      Text(
+                        sticker.name,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                      )
+                      IconButton(onClick = { renameTarget = sticker }, modifier = Modifier.size(24.dp)) {
+                        Icon(Icons.Default.Edit, contentDescription = "Rename", modifier = Modifier.size(14.dp))
+                      }
+                      IconButton(onClick = { onDeleteCustomSticker(sticker.id) }, modifier = Modifier.size(24.dp)) {
+                        Icon(Icons.Default.Delete, contentDescription = "Delete", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.error)
+                      }
+                    }
+                  }
+                }
+              }
             }
           }
         }
@@ -463,6 +600,32 @@ fun StickerPickerDialog(
     },
     confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
   )
+
+  renameTarget?.let { target ->
+    var draft by remember(target.id) { mutableStateOf(target.name) }
+    AlertDialog(
+      onDismissRequest = { renameTarget = null },
+      title = { Text("Rename Sticker") },
+      text = {
+        OutlinedTextField(
+          value = draft,
+          onValueChange = { draft = it },
+          label = { Text("Sticker Name") },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth(),
+        )
+      },
+      confirmButton = {
+        Button(onClick = {
+          onRenameCustomSticker(target.id, draft)
+          renameTarget = null
+        }) { Text("Save") }
+      },
+      dismissButton = {
+        TextButton(onClick = { renameTarget = null }) { Text("Cancel") }
+      },
+    )
+  }
 }
 
 @OptIn(ExperimentalLayoutApi::class)

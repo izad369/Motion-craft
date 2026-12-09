@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.ProjectRepository
 import com.example.engine.AnimationEvaluator
 import com.example.engine.AssetCache
+import com.example.engine.AudioPlaybackEngine
 import com.example.engine.EvaluatedTransform
 import com.example.engine.ExportResult
 import com.example.engine.GifExportConfig
@@ -18,7 +19,10 @@ import com.example.engine.SceneRenderer
 import com.example.model.AnimationPreset
 import com.example.model.AnimationTrack
 import com.example.model.AspectPreset
+import com.example.model.AudioTrackClip
 import com.example.model.BackgroundType
+import com.example.model.CustomMotionPreset
+import com.example.model.CustomSticker
 import com.example.model.EasingType
 import com.example.model.GradientDirection
 import com.example.model.Keyframe
@@ -113,6 +117,11 @@ data class StudioUiState(
   val activeInspectorTab: InspectorTab = InspectorTab.PROPERTIES,
   val customPathDraft: List<NormalizedPoint> = emptyList(),
   val recentProjects: List<ProjectSummary> = emptyList(),
+  val customPresets: List<CustomMotionPreset> = emptyList(),
+  val customStickers: List<CustomSticker> = emptyList(),
+  val selectedAudioClipId: String? = null,
+  val isImportingAudio: Boolean = false,
+  val insertAtPlayhead: Boolean = false,
   val canUndo: Boolean = false,
   val canRedo: Boolean = false,
   val lastSavedAt: Long? = null,
@@ -124,6 +133,9 @@ data class StudioUiState(
 
   val selectedObjects: List<SceneObject>
     get() = project.objects.filter { it.id in selectedObjectIds }
+
+  val selectedAudioClip: AudioTrackClip?
+    get() = selectedAudioClipId?.let { id -> project.audioClips.firstOrNull { it.id == id } }
 }
 
 class StudioViewModel(application: Application) : AndroidViewModel(application) {
@@ -132,6 +144,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   val assetCache = AssetCache(application)
   val renderer = SceneRenderer(application, assetCache)
   val exporter = MediaExporter(application, renderer)
+  private val audioPlayer = AudioPlaybackEngine()
 
   private val _uiState = MutableStateFlow(StudioUiState())
   val uiState: StateFlow<StudioUiState> = _uiState.asStateFlow()
@@ -154,6 +167,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     viewModelScope.launch {
       val prefs = repository.loadPreferences()
       val recent = repository.listRecentProjects()
+      val presets = repository.loadCustomPresets()
+      val stickers = repository.loadCustomStickers()
       val initialProject = prefs.lastOpenedId?.let { repository.loadProject(it) }
         ?: recent.firstOrNull()?.let { repository.loadProject(it.id) }
         ?: repository.saveProject(repository.createStarterDemoProject(), renderer)
@@ -165,6 +180,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
           project = initialProject,
           darkTheme = prefs.darkTheme,
           recentProjects = refreshedRecent,
+          customPresets = presets,
+          customStickers = stickers,
           selectedObjectIds = if (firstSel != null) setOf(firstSel) else emptySet(),
           lastSavedAt = initialProject.updatedAt,
         )
@@ -618,11 +635,330 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   private fun addObject(obj: SceneObject) {
-    mutateProject { proj ->
-      proj.copy(objects = proj.objects + obj)
+    val st = _uiState.value
+    val timedObj = if (st.insertAtPlayhead && st.currentTimeMs > 0L) {
+      obj.copy(startTimeMs = st.currentTimeMs.coerceAtMost(max(0L, st.project.durationMs - 200L)))
+    } else {
+      obj
     }
-    _uiState.update { it.copy(selectedObjectIds = setOf(obj.id), activeInspectorTab = InspectorTab.PROPERTIES) }
-    showBanner("Added ${obj.name}")
+    mutateProject { proj ->
+      proj.copy(objects = proj.objects + timedObj)
+    }
+    _uiState.update { it.copy(selectedObjectIds = setOf(timedObj.id), activeInspectorTab = InspectorTab.PROPERTIES) }
+    showBanner(
+      if (timedObj.startTimeMs > 0L) "Added ${timedObj.name} @ ${formatTimeMs(timedObj.startTimeMs)}"
+      else "Added ${timedObj.name}"
+    )
+  }
+
+  // --- Object Visibility Windows (Timeline Clips) ---
+
+  fun toggleInsertAtPlayhead() = _uiState.update { it.copy(insertAtPlayhead = !it.insertAtPlayhead) }
+
+  fun setObjectTimeRange(
+    objectId: String,
+    startTimeMs: Long,
+    endTimeMs: Long?,
+    recordUndo: Boolean = true,
+  ) {
+    val projDur = _uiState.value.project.durationMs
+    val cleanStart = startTimeMs.coerceIn(0L, max(0L, projDur - 150L))
+    val cleanEnd = endTimeMs?.coerceIn(cleanStart + 150L, projDur)
+    mutateProject(recordUndo = recordUndo) { proj ->
+      proj.copy(
+        objects = proj.objects.map { obj ->
+          if (obj.id != objectId) obj
+          else obj.copy(startTimeMs = cleanStart, endTimeMs = cleanEnd)
+        }
+      )
+    }
+  }
+
+  fun setObjectAppearAtPlayhead(objectId: String) {
+    val st = _uiState.value
+    val obj = st.project.objects.firstOrNull { it.id == objectId } ?: return
+    val newStart = st.currentTimeMs.coerceIn(0L, max(0L, st.project.durationMs - 150L))
+    val curEnd = obj.endTimeMs
+    val newEnd = if (curEnd != null && curEnd <= newStart + 150L) st.project.durationMs else curEnd
+    setObjectTimeRange(objectId, newStart, newEnd, recordUndo = true)
+    showBanner("${obj.name} appears at ${formatTimeMs(newStart)}")
+  }
+
+  fun setObjectDisappearAtPlayhead(objectId: String) {
+    val st = _uiState.value
+    val obj = st.project.objects.firstOrNull { it.id == objectId } ?: return
+    val newEnd = st.currentTimeMs.coerceIn(obj.startTimeMs + 150L, st.project.durationMs)
+    setObjectTimeRange(objectId, obj.startTimeMs, newEnd, recordUndo = true)
+    showBanner("${obj.name} disappears at ${formatTimeMs(newEnd)}")
+  }
+
+  // --- Audio Tracks Management ---
+
+  fun selectAudioClip(clipId: String?) = _uiState.update { it.copy(selectedAudioClipId = clipId) }
+
+  fun importAudioFromUri(uri: Uri) {
+    val projId = _uiState.value.project.id
+    val playhead = _uiState.value.currentTimeMs
+    _uiState.update { it.copy(isImportingAudio = true) }
+    viewModelScope.launch {
+      val result = repository.importAudioToProject(projId, uri)
+      _uiState.update { it.copy(isImportingAudio = false) }
+      result.onSuccess { rawClip ->
+        val projDur = _uiState.value.project.durationMs
+        val fittedEnd = min(rawClip.durationMs, max(500L, projDur - playhead).coerceAtLeast(rawClip.durationMs.coerceAtMost(projDur)))
+        val positionedClip = rawClip.copy(
+          timelineStartMs = playhead.coerceIn(0L, max(0L, projDur - 200L)),
+          trimEndMs = fittedEnd.coerceIn(100L, rawClip.durationMs),
+        )
+        mutateProject { proj ->
+          proj.copy(audioClips = proj.audioClips + positionedClip)
+        }
+        _uiState.update { it.copy(selectedAudioClipId = positionedClip.id) }
+        audioPlayer.updateClipsAndSpeed(_uiState.value.project.audioClips, _uiState.value.playbackSpeed)
+        showBanner("Added audio \"${positionedClip.name}\"")
+      }.onFailure { err ->
+        showBanner(err.message ?: "Unsupported or invalid audio file")
+      }
+    }
+  }
+
+  fun moveAudioClip(clipId: String, newTimelineStartMs: Long, recordUndo: Boolean = false) {
+    val projDur = _uiState.value.project.durationMs
+    mutateProject(recordUndo = recordUndo) { proj ->
+      proj.copy(
+        audioClips = proj.audioClips.map { clip ->
+          if (clip.id != clipId) clip
+          else {
+            val maxStart = max(0L, projDur - 150L)
+            clip.copy(timelineStartMs = newTimelineStartMs.coerceIn(0L, maxStart))
+          }
+        }
+      )
+    }
+    audioPlayer.updateClipsAndSpeed(_uiState.value.project.audioClips, _uiState.value.playbackSpeed)
+  }
+
+  fun trimAudioClip(clipId: String, newTrimStartMs: Long, newTrimEndMs: Long, recordUndo: Boolean = false) {
+    mutateProject(recordUndo = recordUndo) { proj ->
+      proj.copy(
+        audioClips = proj.audioClips.map { clip ->
+          if (clip.id != clipId) clip
+          else {
+            val start = newTrimStartMs.coerceIn(0L, max(0L, clip.durationMs - 150L))
+            val end = newTrimEndMs.coerceIn(start + 150L, clip.durationMs)
+            clip.copy(trimStartMs = start, trimEndMs = end)
+          }
+        }
+      )
+    }
+    audioPlayer.updateClipsAndSpeed(_uiState.value.project.audioClips, _uiState.value.playbackSpeed)
+  }
+
+  fun setAudioClipVolume(clipId: String, volume: Float) {
+    mutateProject(recordUndo = false) { proj ->
+      proj.copy(
+        audioClips = proj.audioClips.map { clip ->
+          if (clip.id != clipId) clip else clip.copy(volume = volume.coerceIn(0f, 1.5f))
+        }
+      )
+    }
+    audioPlayer.updateClipsAndSpeed(_uiState.value.project.audioClips, _uiState.value.playbackSpeed)
+  }
+
+  fun toggleAudioClipMute(clipId: String) {
+    mutateProject { proj ->
+      proj.copy(
+        audioClips = proj.audioClips.map { clip ->
+          if (clip.id != clipId) clip else clip.copy(muted = !clip.muted)
+        }
+      )
+    }
+    audioPlayer.updateClipsAndSpeed(_uiState.value.project.audioClips, _uiState.value.playbackSpeed)
+  }
+
+  fun deleteAudioClip(clipId: String) {
+    mutateProject { proj ->
+      proj.copy(audioClips = proj.audioClips.filterNot { it.id == clipId })
+    }
+    if (_uiState.value.selectedAudioClipId == clipId) {
+      _uiState.update { it.copy(selectedAudioClipId = null) }
+    }
+    audioPlayer.updateClipsAndSpeed(_uiState.value.project.audioClips, _uiState.value.playbackSpeed)
+    showBanner("Removed audio clip")
+  }
+
+  // --- Reusable Custom Motion Presets ---
+
+  fun saveRecordedMotionAsPreset(name: String, objectId: String? = _uiState.value.primarySelectedObject?.id) {
+    val obj = _uiState.value.project.objects.firstOrNull { it.id == objectId } ?: run {
+      showBanner("Select an animated object first")
+      return
+    }
+    val preset = MotionRecorderProcessor.extractCustomPreset(name, obj) ?: run {
+      showBanner("Record or add motion keyframes first")
+      return
+    }
+    viewModelScope.launch {
+      val updated = listOf(preset) + _uiState.value.customPresets
+      repository.saveCustomPresets(updated)
+      _uiState.update { it.copy(customPresets = updated) }
+      showBanner("Saved preset \"${preset.name}\"")
+    }
+  }
+
+  fun applyCustomMotionPreset(
+    preset: CustomMotionPreset,
+    durationMs: Long = preset.durationMs,
+    speedMultiplier: Float = 1f,
+  ) {
+    val st = _uiState.value
+    val obj = st.primarySelectedObject ?: run {
+      showBanner("Select a target object first")
+      return
+    }
+    val startMs = st.currentTimeMs
+    val newTrack = MotionRecorderProcessor.applyCustomPresetToObject(
+      targetObj = obj,
+      preset = preset,
+      startTimeMs = startMs,
+      targetDurationMs = durationMs,
+      speedMultiplier = speedMultiplier,
+    )
+    mutateProject { proj ->
+      val requiredDur = max(proj.durationMs, startMs + durationMs)
+      proj.copy(
+        durationMs = requiredDur,
+        objects = proj.objects.map { o ->
+          if (o.id != obj.id) o
+          else o.copy(
+            track = newTrack,
+            appliedCustomPresetId = preset.id,
+            appliedPresetStartMs = startMs,
+            appliedPresetDurationMs = durationMs,
+          )
+        }
+      )
+    }
+    showBanner("Applied \"${preset.name}\" to ${obj.name}")
+  }
+
+  fun adjustAppliedPresetTiming(objectId: String, durationMs: Long, speedMultiplier: Float) {
+    val st = _uiState.value
+    val obj = st.project.objects.firstOrNull { it.id == objectId } ?: return
+    val preset = obj.appliedCustomPresetId?.let { pid -> st.customPresets.firstOrNull { it.id == pid } }
+    if (preset != null) {
+      val startMs = obj.appliedPresetStartMs
+      val newTrack = MotionRecorderProcessor.applyCustomPresetToObject(
+        targetObj = obj,
+        preset = preset,
+        startTimeMs = startMs,
+        targetDurationMs = durationMs,
+        speedMultiplier = speedMultiplier,
+      )
+      mutateProject(recordUndo = false) { proj ->
+        val reqDur = max(proj.durationMs, startMs + durationMs)
+        proj.copy(
+          durationMs = reqDur,
+          objects = proj.objects.map { o ->
+            if (o.id != objectId) o else o.copy(track = newTrack, appliedPresetDurationMs = durationMs)
+          }
+        )
+      }
+    } else {
+      val currentSpan = max(200L, (obj.track.recordedEndMs - obj.track.recordedStartMs).takeIf { it > 0L } ?: 1000L)
+      val factor = durationMs.toFloat() / currentSpan.toFloat()
+      mutateProject(recordUndo = false) { proj ->
+        proj.copy(
+          objects = proj.objects.map { o ->
+            if (o.id != objectId) o
+            else {
+              val scaled = MotionRecorderProcessor.scaleTrackDuration(o.track, factor)
+                .copy(speedMultiplier = speedMultiplier.coerceIn(0.25f, 4f))
+              o.copy(track = scaled, appliedPresetDurationMs = durationMs)
+            }
+          }
+        )
+      }
+    }
+  }
+
+  fun previewCustomMotionPreset(preset: CustomMotionPreset) {
+    val st = _uiState.value
+    if (st.primarySelectedObject == null) {
+      showBanner("Select an object on canvas to preview this preset")
+      return
+    }
+    applyCustomMotionPreset(preset, durationMs = preset.durationMs, speedMultiplier = 1f)
+    seekTo(st.currentTimeMs)
+    startPlayback()
+  }
+
+  fun renameCustomPreset(presetId: String, newName: String) {
+    val clean = newName.trim().ifBlank { return }
+    val updated = _uiState.value.customPresets.map { if (it.id == presetId) it.copy(name = clean) else it }
+    _uiState.update { it.copy(customPresets = updated) }
+    viewModelScope.launch { repository.saveCustomPresets(updated) }
+  }
+
+  fun deleteCustomPreset(presetId: String) {
+    val updated = _uiState.value.customPresets.filterNot { it.id == presetId }
+    _uiState.update { it.copy(customPresets = updated) }
+    viewModelScope.launch { repository.saveCustomPresets(updated) }
+    showBanner("Deleted custom preset")
+  }
+
+  // --- Personal Custom Sticker Library (PNG / WebP) ---
+
+  fun importCustomStickerFromUri(uri: Uri, name: String? = null) {
+    viewModelScope.launch {
+      repository.importCustomSticker(uri, name)
+        .onSuccess { sticker ->
+          val refreshed = repository.loadCustomStickers()
+          _uiState.update { it.copy(customStickers = refreshed) }
+          showBanner("Saved sticker \"${sticker.name}\"")
+        }
+        .onFailure { err ->
+          showBanner(err.message ?: "Failed to import custom sticker")
+        }
+    }
+  }
+
+  fun addCustomStickerToScene(sticker: CustomSticker) {
+    val proj = _uiState.value.project
+    val aspect = sticker.width.toFloat() / max(1, sticker.height).toFloat()
+    val maxDim = 220f
+    val w = if (aspect >= 1f) maxDim else maxDim * aspect
+    val h = if (aspect >= 1f) maxDim / aspect else maxDim
+    val obj = SceneObject(
+      name = sticker.name,
+      type = ObjectType.STICKER,
+      customStickerFileName = sticker.fileName,
+      x = proj.canvasWidth / 2f,
+      y = proj.canvasHeight / 2f,
+      width = w.coerceIn(60f, proj.canvasWidth * 0.8f),
+      height = h.coerceIn(60f, proj.canvasHeight * 0.8f),
+      zIndex = (proj.objects.maxOfOrNull { it.zIndex } ?: -1) + 1,
+    )
+    addObject(obj)
+  }
+
+  fun renameCustomSticker(stickerId: String, newName: String) {
+    val clean = newName.trim().ifBlank { return }
+    val updated = _uiState.value.customStickers.map { if (it.id == stickerId) it.copy(name = clean) else it }
+    _uiState.update { it.copy(customStickers = updated) }
+    viewModelScope.launch { repository.saveCustomStickers(updated) }
+  }
+
+  fun deleteCustomSticker(stickerId: String) {
+    val target = _uiState.value.customStickers.firstOrNull { it.id == stickerId } ?: return
+    val updated = _uiState.value.customStickers.filterNot { it.id == stickerId }
+    _uiState.update { it.copy(customStickers = updated) }
+    assetCache.evictCustomSticker(target.fileName)
+    viewModelScope.launch {
+      repository.saveCustomStickers(updated)
+      repository.deleteCustomStickerFile(target.fileName)
+    }
+    showBanner("Deleted sticker \"${target.name}\"")
   }
 
   // --- Selection, Layers, Grouping, Ordering, Alignment ---
@@ -1460,7 +1796,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     if (_uiState.value.currentTimeMs >= _uiState.value.project.durationMs) {
       _uiState.update { it.copy(currentTimeMs = 0L) }
     }
+    val stInit = _uiState.value
     _uiState.update { it.copy(isPlaying = true) }
+    audioPlayer.start(
+      scope = viewModelScope,
+      startTimelineMs = stInit.currentTimeMs,
+      speed = stInit.playbackSpeed,
+      clips = stInit.project.audioClips,
+      projectDir = currentProjectDir(),
+      getCurrentTimelineMs = { _uiState.value.currentTimeMs },
+    )
     playbackJob = viewModelScope.launch {
       var lastNs = System.nanoTime()
       while (isActive) {
@@ -1474,8 +1819,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         if (next >= st.project.durationMs) {
           if (st.loopPlayback) {
             _uiState.update { it.copy(currentTimeMs = 0L) }
+            audioPlayer.notifySeek(0L)
           } else {
             _uiState.update { it.copy(currentTimeMs = st.project.durationMs, isPlaying = false) }
+            audioPlayer.stop()
             break
           }
         } else {
@@ -1487,11 +1834,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
   fun pausePlayback() {
     playbackJob?.cancel()
+    audioPlayer.stop()
     _uiState.update { it.copy(isPlaying = false) }
   }
 
   fun stopPlayback() {
     playbackJob?.cancel()
+    audioPlayer.stop()
     _uiState.update { it.copy(isPlaying = false, currentTimeMs = 0L) }
   }
 
@@ -1502,7 +1851,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
   fun seekTo(timeMs: Long) {
     val dur = _uiState.value.project.durationMs
-    _uiState.update { it.copy(currentTimeMs = timeMs.coerceIn(0L, dur)) }
+    val clamped = timeMs.coerceIn(0L, dur)
+    _uiState.update { it.copy(currentTimeMs = clamped) }
+    if (_uiState.value.isPlaying) {
+      audioPlayer.notifySeek(clamped)
+    }
   }
 
   fun stepFrame(deltaFrames: Int) {
@@ -1513,7 +1866,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun toggleLoopPlayback() = _uiState.update { it.copy(loopPlayback = !it.loopPlayback) }
-  fun setPlaybackSpeed(speed: Float) = _uiState.update { it.copy(playbackSpeed = speed) }
+  fun setPlaybackSpeed(speed: Float) {
+    _uiState.update { it.copy(playbackSpeed = speed) }
+    audioPlayer.updateClipsAndSpeed(_uiState.value.project.audioClips, speed)
+  }
   fun setTimelineZoom(pxPerSec: Float) = _uiState.update {
     it.copy(timelinePixelsPerSecond = pxPerSec.coerceIn(40f, 360f))
   }
@@ -1605,6 +1961,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     recordingJob?.cancel()
     autoSaveJob?.cancel()
     exportJob?.cancel()
+    audioPlayer.stop()
   }
 }
 
