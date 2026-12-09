@@ -9,7 +9,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+// Robolectric's configured SDK 36 is not available in the current test runtime.
+// Keep the unit test on a supported SDK; this does not change the app's compile/target SDK.
+@Config(sdk = [35])
 class ExampleRobolectricTest {
 
   @Test
