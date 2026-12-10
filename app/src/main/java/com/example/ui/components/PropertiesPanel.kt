@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,13 +18,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatAlignLeft
 import androidx.compose.material.icons.automirrored.filled.FormatAlignRight
-import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Crop
@@ -35,14 +39,16 @@ import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.FormatAlignCenter
 import androidx.compose.material.icons.filled.FormatBold
 import androidx.compose.material.icons.filled.FormatItalic
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -57,20 +63,28 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.engine.AnimationEvaluator
+import com.example.i18n.AppLanguage
+import com.example.i18n.LocalAppStrings
+import com.example.i18n.PresetCategory
 import com.example.model.AnimationPreset
 import com.example.model.AspectPreset
 import com.example.model.BackgroundType
@@ -82,6 +96,7 @@ import com.example.model.LoopMode
 import com.example.model.ObjectType
 import com.example.model.SceneBackground
 import com.example.model.SceneObject
+import com.example.model.ShapeKind
 import com.example.model.TextAlignOption
 import com.example.ui.theme.StudioFontRegistry
 import com.example.ui.theme.StudioKeyframeAmber
@@ -91,8 +106,10 @@ import com.example.viewmodel.InspectorTab
 import com.example.viewmodel.RecordingState
 import com.example.viewmodel.StudioUiState
 import com.example.viewmodel.formatTimeMs
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PropertiesPanel(
   state: StudioUiState,
@@ -117,7 +134,7 @@ fun PropertiesPanel(
   onAddPropertyKeyframe: (String, KeyframeProperty) -> Unit,
   onDeleteKeyframe: (String, String) -> Unit,
   onUpdateKeyframeEasing: (String, String, EasingType) -> Unit,
-  onApplyPreset: (AnimationPreset, Long) -> Unit,
+  onApplyPreset: (AnimationPreset, Long, Float, Int) -> Unit,
   onSetLoopMode: (String, LoopMode) -> Unit,
   onSetSpeedMultiplier: (String, Float) -> Unit,
   onReverseAnimation: (String) -> Unit,
@@ -139,11 +156,29 @@ fun PropertiesPanel(
   onAdjustAppliedPresetTiming: (String, Long, Float) -> Unit,
   onRenameCustomPreset: (String, String) -> Unit,
   onDeleteCustomPreset: (String) -> Unit,
+  onSelectLanguage: (AppLanguage) -> Unit,
+  onReplayTutorial: () -> Unit,
+  onReportBounds: (TutorialTarget, Rect) -> Unit = { _, _ -> },
   modifier: Modifier = Modifier,
 ) {
+  val strings = LocalAppStrings.current
   var colorPickerTitle by remember { mutableStateOf<String?>(null) }
   var colorPickerInitial by remember { mutableStateOf(0xFFFFFFFF.toInt()) }
   var colorPickerCallback by remember { mutableStateOf<(Int) -> Unit>({}) }
+
+  val motionRecorderRequester = remember { BringIntoViewRequester() }
+  val keyframeControlsRequester = remember { BringIntoViewRequester() }
+  val presetsRequester = remember { BringIntoViewRequester() }
+
+  LaunchedEffect(state.showTutorial, state.currentTutorialStep, state.activeInspectorTab) {
+    if (state.showTutorial && state.activeInspectorTab == InspectorTab.ANIMATE) {
+      when (state.currentTutorialStep) {
+        5 -> keyframeControlsRequester.bringIntoView()
+        6 -> presetsRequester.bringIntoView()
+        7 -> motionRecorderRequester.bringIntoView()
+      }
+    }
+  }
 
   fun openPicker(title: String, initial: Int, onDone: (Int) -> Unit) {
     colorPickerTitle = title
@@ -154,7 +189,9 @@ fun PropertiesPanel(
   Surface(
     color = MaterialTheme.colorScheme.surface,
     tonalElevation = 1.dp,
-    modifier = modifier.fillMaxHeight(),
+    modifier = modifier
+      .fillMaxHeight()
+      .onGloballyPositioned { coords -> onReportBounds(TutorialTarget.PROPERTIES_PANEL, coords.boundsInRoot()) },
   ) {
     Column(modifier = Modifier.fillMaxHeight()) {
       Row(
@@ -172,12 +209,18 @@ fun PropertiesPanel(
             Tab(
               selected = state.activeInspectorTab == tab,
               onClick = { onSelectTab(tab) },
-              text = { Text(tab.label, style = MaterialTheme.typography.labelMedium, maxLines = 1) },
+              text = {
+                Text(
+                  text = strings.inspectorTabLabels[tab] ?: tab.label,
+                  style = MaterialTheme.typography.labelMedium,
+                  maxLines = 1,
+                )
+              },
             )
           }
         }
         IconButton(onClick = onCollapsePanel, modifier = Modifier.size(36.dp)) {
-          Icon(Icons.Default.ChevronRight, contentDescription = "Collapse Inspector", modifier = Modifier.size(20.dp))
+          Icon(Icons.Default.ChevronRight, contentDescription = strings.toggleInspectorDesc, modifier = Modifier.size(20.dp))
         }
       }
 
@@ -193,12 +236,53 @@ fun PropertiesPanel(
       ) {
         when (state.activeInspectorTab) {
           InspectorTab.PROPERTIES -> {
-            val obj = state.primarySelectedObject
-            if (obj == null) {
-              EmptySelectionHint("Select an object on the canvas or in Layers to edit its properties.")
+            val rawObj = state.primarySelectedObject
+            if (rawObj == null) {
+              EmptySelectionHint(strings.selectObjectHint)
             } else {
+              // Hydrate with evaluated/live-recording values so editing while animated or recording is accurate & non-locking
+              val isLiveRec = state.recordingState != RecordingState.IDLE &&
+                state.recordingObjectId == rawObj.id &&
+                state.liveRecordingTransform != null
+              val eval = if (isLiveRec) {
+                state.liveRecordingTransform!!
+              } else {
+                AnimationEvaluator.evaluateLocal(rawObj, state.currentTimeMs)
+              }
+              val displayObj = rawObj.copy(
+                x = eval.x,
+                y = eval.y,
+                width = eval.width,
+                height = eval.height,
+                rotation = eval.rotation,
+                scaleX = eval.scaleX,
+                scaleY = eval.scaleY,
+                opacity = eval.opacity,
+                fillColor = if (rawObj.type == ObjectType.TEXT) rawObj.fillColor else eval.fillColor,
+                textColor = if (rawObj.type == ObjectType.TEXT) eval.fillColor else rawObj.textColor,
+                strokeColor = eval.strokeColor,
+              )
+
+              if (state.recordingState == RecordingState.RECORDING && state.recordingObjectId == rawObj.id) {
+                Surface(
+                  shape = RoundedCornerShape(8.dp),
+                  color = StudioRecordRed.copy(alpha = 0.16f),
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, StudioRecordRed.copy(alpha = 0.7f), RoundedCornerShape(8.dp)),
+                ) {
+                  Text(
+                    text = "● ${strings.recordingMotionBanner} — ${strings.recordingDragHint}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = StudioRecordRed,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                  )
+                }
+              }
+
               ObjectPropertiesEditor(
-                obj = obj,
+                obj = displayObj,
                 state = state,
                 onUpdate = onUpdateSelectedObject,
                 onOpenTextEditor = onOpenTextEditor,
@@ -216,6 +300,10 @@ fun PropertiesPanel(
           InspectorTab.ANIMATE -> {
             AnimateInspectorTab(
               state = state,
+              motionRecorderRequester = motionRecorderRequester,
+              keyframeControlsRequester = keyframeControlsRequester,
+              presetsRequester = presetsRequester,
+              onReportBounds = onReportBounds,
               onStartRecording = onStartRecording,
               onStopRecording = onStopRecording,
               onPauseRecording = onPauseRecording,
@@ -256,6 +344,8 @@ fun PropertiesPanel(
               onSetShowGrid = onSetShowGrid,
               onSetSnapGrid = onSetSnapGrid,
               onSetSnapGuides = onSetSnapGuides,
+              onSelectLanguage = onSelectLanguage,
+              onReplayTutorial = onReplayTutorial,
             )
           }
         }
@@ -290,7 +380,6 @@ private fun EmptySelectionHint(msg: String) {
   }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ObjectPropertiesEditor(
   obj: SceneObject,
@@ -305,26 +394,28 @@ private fun ObjectPropertiesEditor(
   onAppearAtPlayhead: (String) -> Unit,
   onDisappearAtPlayhead: (String) -> Unit,
 ) {
-  SectionHeader("Transform")
-  LabeledSlider("Position X", obj.x, -300f..(state.project.canvasWidth + 300f), "${obj.x.roundToInt()} px") { v ->
+  val strings = LocalAppStrings.current
+
+  SectionHeader(strings.transformHeader)
+  LabeledSlider(strings.positionX, obj.x, -300f..(state.project.canvasWidth + 300f), "${obj.x.roundToInt()} px") { v ->
     onUpdate(false) { it.copy(x = v) }
   }
-  LabeledSlider("Position Y", obj.y, -300f..(state.project.canvasHeight + 300f), "${obj.y.roundToInt()} px") { v ->
+  LabeledSlider(strings.positionY, obj.y, -300f..(state.project.canvasHeight + 300f), "${obj.y.roundToInt()} px") { v ->
     onUpdate(false) { it.copy(y = v) }
   }
-  LabeledSlider("Width", obj.width, 24f..(state.project.canvasWidth * 1.5f), "${obj.width.roundToInt()} px") { v ->
+  LabeledSlider(strings.widthLabel, obj.width, 24f..(state.project.canvasWidth * 1.5f), "${obj.width.roundToInt()} px") { v ->
     onUpdate(false) { it.copy(width = v) }
   }
-  LabeledSlider("Height", obj.height, 24f..(state.project.canvasHeight * 1.5f), "${obj.height.roundToInt()} px") { v ->
+  LabeledSlider(strings.heightLabel, obj.height, 24f..(state.project.canvasHeight * 1.5f), "${obj.height.roundToInt()} px") { v ->
     onUpdate(false) { it.copy(height = v) }
   }
-  LabeledSlider("Rotation", obj.rotation, -360f..360f, "${obj.rotation.roundToInt()}°") { v ->
+  LabeledSlider(strings.rotationLabel, obj.rotation, -360f..360f, "${obj.rotation.roundToInt()}°") { v ->
     onUpdate(false) { it.copy(rotation = v) }
   }
-  LabeledSlider("Scale", obj.scaleX, 0.1f..4f, "${(obj.scaleX * 100).roundToInt()}%") { v ->
+  LabeledSlider(strings.scaleLabel, obj.scaleX, 0.1f..4f, "${(obj.scaleX * 100).roundToInt()}%") { v ->
     onUpdate(false) { it.copy(scaleX = v, scaleY = v) }
   }
-  LabeledSlider("Opacity", obj.opacity, 0f..1f, "${(obj.opacity * 100).roundToInt()}%") { v ->
+  LabeledSlider(strings.opacityLabel, obj.opacity, 0f..1f, "${(obj.opacity * 100).roundToInt()}%") { v ->
     onUpdate(false) { it.copy(opacity = v) }
   }
 
@@ -335,7 +426,7 @@ private fun ObjectPropertiesEditor(
     ) {
       Icon(Icons.Default.Flip, null, modifier = Modifier.size(16.dp))
       Spacer(Modifier.width(4.dp))
-      Text("Flip H", style = MaterialTheme.typography.labelSmall)
+      Text(strings.flipH, style = MaterialTheme.typography.labelSmall)
     }
     OutlinedButton(
       onClick = { onUpdate(true) { it.copy(flipV = !it.flipV) } },
@@ -343,7 +434,7 @@ private fun ObjectPropertiesEditor(
     ) {
       Icon(Icons.Default.SwapHoriz, null, modifier = Modifier.size(16.dp))
       Spacer(Modifier.width(4.dp))
-      Text("Flip V", style = MaterialTheme.typography.labelSmall)
+      Text(strings.flipV, style = MaterialTheme.typography.labelSmall)
     }
   }
 
@@ -362,7 +453,7 @@ private fun ObjectPropertiesEditor(
 
   when (obj.type) {
     ObjectType.IMAGE, ObjectType.GIF -> {
-      SectionHeader("Image & Crop")
+      SectionHeader(strings.imageCropHeader)
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(
           onClick = onToggleCropMode,
@@ -374,71 +465,71 @@ private fun ObjectPropertiesEditor(
         ) {
           Icon(Icons.Default.Crop, null, modifier = Modifier.size(16.dp))
           Spacer(Modifier.width(6.dp))
-          Text(if (state.canvasToolMode == CanvasToolMode.CROP) "Done Cropping" else "Crop on Canvas", style = MaterialTheme.typography.labelSmall)
+          Text(if (state.canvasToolMode == CanvasToolMode.CROP) strings.doneCropping else strings.cropOnCanvas, style = MaterialTheme.typography.labelSmall)
         }
         OutlinedButton(onClick = {
           onUpdate(true) { it.copy(cropLeft = 0f, cropTop = 0f, cropRight = 1f, cropBottom = 1f) }
         }) {
-          Text("Reset", style = MaterialTheme.typography.labelSmall)
+          Text(strings.reset, style = MaterialTheme.typography.labelSmall)
         }
       }
-      LabeledSlider("Corner Radius", obj.cornerRadius, 0f..160f, "${obj.cornerRadius.roundToInt()}") { v ->
+      LabeledSlider(strings.cornerRadius, obj.cornerRadius, 0f..160f, "${obj.cornerRadius.roundToInt()}") { v ->
         onUpdate(false) { it.copy(cornerRadius = v) }
       }
-      LabeledSlider("Border Width", obj.strokeWidth, 0f..32f, "${obj.strokeWidth.roundToInt()} px") { v ->
+      LabeledSlider(strings.borderWidth, obj.strokeWidth, 0f..32f, "${obj.strokeWidth.roundToInt()} px") { v ->
         onUpdate(false) { it.copy(strokeWidth = v) }
       }
       if (obj.strokeWidth > 0f) {
-        Text("Border Color", style = MaterialTheme.typography.labelSmall)
+        Text(strings.borderColor, style = MaterialTheme.typography.labelSmall)
         ColorSwatchRow(
           selectedColor = obj.strokeColor,
           onSelectColor = { c -> onUpdate(true) { it.copy(strokeColor = c) } },
-          onOpenCustomPicker = { onOpenColorPicker("Border Color", obj.strokeColor) { c -> onUpdate(true) { it.copy(strokeColor = c) } } },
+          onOpenCustomPicker = { onOpenColorPicker(strings.borderColor, obj.strokeColor) { c -> onUpdate(true) { it.copy(strokeColor = c) } } },
         )
       }
     }
 
     ObjectType.SHAPE -> {
-      SectionHeader("Shape Style", trailing = {
+      SectionHeader(strings.shapeStyleHeader, trailing = {
         Text(
-          "Change",
+          strings.change,
           style = MaterialTheme.typography.labelSmall,
           color = MaterialTheme.colorScheme.primary,
           modifier = Modifier.clickable(onClick = onOpenShapePicker),
         )
       })
-      Text("Fill Color", style = MaterialTheme.typography.labelSmall)
+      Text(strings.fillColor, style = MaterialTheme.typography.labelSmall)
       ColorSwatchRow(
         selectedColor = obj.fillColor,
         includeTransparent = true,
         onSelectColor = { c -> onUpdate(true) { it.copy(fillColor = c) } },
-        onOpenCustomPicker = { onOpenColorPicker("Shape Fill", obj.fillColor) { c -> onUpdate(true) { it.copy(fillColor = c) } } },
+        onOpenCustomPicker = { onOpenColorPicker(strings.fillColor, obj.fillColor) { c -> onUpdate(true) { it.copy(fillColor = c) } } },
       )
-      LabeledSlider("Stroke Width", obj.strokeWidth, 0f..36f, "${obj.strokeWidth.roundToInt()} px") { v ->
+      LabeledSlider(strings.strokeWidth, obj.strokeWidth, 0f..36f, "${obj.strokeWidth.roundToInt()} px") { v ->
         onUpdate(false) { it.copy(strokeWidth = v) }
       }
-      Text("Stroke Color", style = MaterialTheme.typography.labelSmall)
+      Text(strings.strokeColor, style = MaterialTheme.typography.labelSmall)
       ColorSwatchRow(
         selectedColor = obj.strokeColor,
         onSelectColor = { c -> onUpdate(true) { it.copy(strokeColor = c) } },
-        onOpenCustomPicker = { onOpenColorPicker("Stroke Color", obj.strokeColor) { c -> onUpdate(true) { it.copy(strokeColor = c) } } },
+        onOpenCustomPicker = { onOpenColorPicker(strings.strokeColor, obj.strokeColor) { c -> onUpdate(true) { it.copy(strokeColor = c) } } },
       )
-      if (obj.shapeKind == com.example.model.ShapeKind.ROUNDED_RECT) {
-        LabeledSlider("Corner Radius", obj.cornerRadius, 0f..140f, "${obj.cornerRadius.roundToInt()}") { v ->
+      if (obj.shapeKind == ShapeKind.ROUNDED_RECT) {
+        LabeledSlider(strings.cornerRadius, obj.cornerRadius, 0f..140f, "${obj.cornerRadius.roundToInt()}") { v ->
           onUpdate(false) { it.copy(cornerRadius = v) }
         }
       }
-      if (obj.shapeKind == com.example.model.ShapeKind.STAR) {
-        LabeledSlider("Star Points", obj.starPoints.toFloat(), 3f..12f, "${obj.starPoints}") { v ->
+      if (obj.shapeKind == ShapeKind.STAR) {
+        LabeledSlider(strings.starPoints, obj.starPoints.toFloat(), 3f..12f, "${obj.starPoints}") { v ->
           onUpdate(false) { it.copy(starPoints = v.roundToInt()) }
         }
       }
     }
 
     ObjectType.STICKER -> {
-      SectionHeader("Sticker Style", trailing = {
+      SectionHeader(strings.stickerStyleHeader, trailing = {
         Text(
-          "Change",
+          strings.change,
           style = MaterialTheme.typography.labelSmall,
           color = MaterialTheme.colorScheme.primary,
           modifier = Modifier.clickable(onClick = onOpenStickerPicker),
@@ -446,48 +537,48 @@ private fun ObjectPropertiesEditor(
       })
       if (obj.customStickerFileName != null) {
         Text(
-          "Custom Transparent Sticker (PNG / WebP) preserving alpha transparency.",
+          strings.customStickerHint,
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         OutlinedButton(onClick = onOpenStickerPicker, modifier = Modifier.fillMaxWidth()) {
-          Text("Choose from Sticker Library", style = MaterialTheme.typography.labelSmall)
+          Text(strings.chooseStickerLibrary, style = MaterialTheme.typography.labelSmall)
         }
       } else {
-        Text("Primary Color", style = MaterialTheme.typography.labelSmall)
+        Text(strings.primaryColor, style = MaterialTheme.typography.labelSmall)
         ColorSwatchRow(
           selectedColor = obj.fillColor,
           onSelectColor = { c -> onUpdate(true) { it.copy(fillColor = c) } },
-          onOpenCustomPicker = { onOpenColorPicker("Primary Color", obj.fillColor) { c -> onUpdate(true) { it.copy(fillColor = c) } } },
+          onOpenCustomPicker = { onOpenColorPicker(strings.primaryColor, obj.fillColor) { c -> onUpdate(true) { it.copy(fillColor = c) } } },
         )
-        Text("Accent Color", style = MaterialTheme.typography.labelSmall)
+        Text(strings.accentColor, style = MaterialTheme.typography.labelSmall)
         ColorSwatchRow(
           selectedColor = obj.strokeColor,
           onSelectColor = { c -> onUpdate(true) { it.copy(strokeColor = c) } },
-          onOpenCustomPicker = { onOpenColorPicker("Accent Color", obj.strokeColor) { c -> onUpdate(true) { it.copy(strokeColor = c) } } },
+          onOpenCustomPicker = { onOpenColorPicker(strings.accentColor, obj.strokeColor) { c -> onUpdate(true) { it.copy(strokeColor = c) } } },
         )
       }
     }
 
     ObjectType.TEXT -> {
-      SectionHeader("Text & Typography", trailing = {
+      SectionHeader(strings.textTypographyHeader, trailing = {
         Row(
           modifier = Modifier.clickable(onClick = onOpenTextEditor),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
           Icon(Icons.Default.Edit, null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
-          Text("Edit Popup", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+          Text(strings.editPopup, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
         }
       })
       OutlinedTextField(
         value = obj.text,
-        onValueChange = { txt -> onUpdate(false) { it.copy(text = txt, name = txt.take(18).ifBlank { "Text" }) } },
-        label = { Text("Text Content") },
+        onValueChange = { txt -> onUpdate(false) { it.copy(text = txt, name = txt.take(18).ifBlank { strings.textBtn }) } },
+        label = { Text(strings.textContentLabel) },
         maxLines = 3,
         modifier = Modifier.fillMaxWidth(),
       )
-      Text("Font Family", style = MaterialTheme.typography.labelSmall)
+      Text(strings.fontFamily, style = MaterialTheme.typography.labelSmall)
       Row(
         modifier = Modifier
           .fillMaxWidth()
@@ -510,7 +601,7 @@ private fun ObjectPropertiesEditor(
         }
       }
 
-      LabeledSlider("Font Size", obj.fontSize, 14f..200f, "${obj.fontSize.roundToInt()} sp") { v ->
+      LabeledSlider(strings.fontSize, obj.fontSize, 14f..200f, "${obj.fontSize.roundToInt()} sp") { v ->
         onUpdate(false) { it.copy(fontSize = v) }
       }
 
@@ -528,62 +619,62 @@ private fun ObjectPropertiesEditor(
         FilterChip(
           selected = obj.textAlign == TextAlignOption.LEFT,
           onClick = { onUpdate(true) { it.copy(textAlign = TextAlignOption.LEFT) } },
-          label = { Icon(Icons.AutoMirrored.Filled.FormatAlignLeft, "Align Left", modifier = Modifier.size(16.dp)) },
+          label = { Icon(Icons.AutoMirrored.Filled.FormatAlignLeft, strings.alignLeft, modifier = Modifier.size(16.dp)) },
         )
         FilterChip(
           selected = obj.textAlign == TextAlignOption.CENTER,
           onClick = { onUpdate(true) { it.copy(textAlign = TextAlignOption.CENTER) } },
-          label = { Icon(Icons.Default.FormatAlignCenter, "Align Center", modifier = Modifier.size(16.dp)) },
+          label = { Icon(Icons.Default.FormatAlignCenter, strings.centerHorizontally, modifier = Modifier.size(16.dp)) },
         )
         FilterChip(
           selected = obj.textAlign == TextAlignOption.RIGHT,
           onClick = { onUpdate(true) { it.copy(textAlign = TextAlignOption.RIGHT) } },
-          label = { Icon(Icons.AutoMirrored.Filled.FormatAlignRight, "Align Right", modifier = Modifier.size(16.dp)) },
+          label = { Icon(Icons.AutoMirrored.Filled.FormatAlignRight, strings.alignRight, modifier = Modifier.size(16.dp)) },
         )
       }
 
-      LabeledSlider("Letter Spacing", obj.letterSpacing, -0.1f..0.6f, "%.2f".format(obj.letterSpacing)) { v ->
+      LabeledSlider(strings.letterSpacing, obj.letterSpacing, -0.1f..0.6f, "%.2f".format(obj.letterSpacing)) { v ->
         onUpdate(false) { it.copy(letterSpacing = v) }
       }
-      LabeledSlider("Line Height", obj.lineHeightMultiplier, 0.8f..2.2f, "%.2fx".format(obj.lineHeightMultiplier)) { v ->
+      LabeledSlider(strings.lineHeight, obj.lineHeightMultiplier, 0.8f..2.2f, "%.2fx".format(obj.lineHeightMultiplier)) { v ->
         onUpdate(false) { it.copy(lineHeightMultiplier = v) }
       }
 
-      Text("Text Color", style = MaterialTheme.typography.labelSmall)
+      Text(strings.textColor, style = MaterialTheme.typography.labelSmall)
       ColorSwatchRow(
         selectedColor = obj.textColor,
         onSelectColor = { c -> onUpdate(true) { it.copy(textColor = c) } },
-        onOpenCustomPicker = { onOpenColorPicker("Text Color", obj.textColor) { c -> onUpdate(true) { it.copy(textColor = c) } } },
+        onOpenCustomPicker = { onOpenColorPicker(strings.textColor, obj.textColor) { c -> onUpdate(true) { it.copy(textColor = c) } } },
       )
 
-      LabeledSlider("Outline Width", obj.textOutlineWidth, 0f..18f, "${obj.textOutlineWidth.roundToInt()} px") { v ->
+      LabeledSlider(strings.outlineWidth, obj.textOutlineWidth, 0f..18f, "${obj.textOutlineWidth.roundToInt()} px") { v ->
         onUpdate(false) { it.copy(textOutlineWidth = v) }
       }
       if (obj.textOutlineWidth > 0f) {
-        Text("Outline Color", style = MaterialTheme.typography.labelSmall)
+        Text(strings.outlineColor, style = MaterialTheme.typography.labelSmall)
         ColorSwatchRow(
           selectedColor = obj.textOutlineColor,
           onSelectColor = { c -> onUpdate(true) { it.copy(textOutlineColor = c) } },
-          onOpenCustomPicker = { onOpenColorPicker("Outline Color", obj.textOutlineColor) { c -> onUpdate(true) { it.copy(textOutlineColor = c) } } },
+          onOpenCustomPicker = { onOpenColorPicker(strings.outlineColor, obj.textOutlineColor) { c -> onUpdate(true) { it.copy(textOutlineColor = c) } } },
         )
       }
 
-      LabeledSlider("Drop Shadow", obj.shadowRadius, 0f..28f, "${obj.shadowRadius.roundToInt()} px") { v ->
+      LabeledSlider(strings.dropShadow, obj.shadowRadius, 0f..28f, "${obj.shadowRadius.roundToInt()} px") { v ->
         onUpdate(false) { it.copy(shadowRadius = v) }
       }
 
-      Text("Text Box Fill", style = MaterialTheme.typography.labelSmall)
+      Text(strings.textBoxFill, style = MaterialTheme.typography.labelSmall)
       ColorSwatchRow(
         selectedColor = obj.textBgColor,
         includeTransparent = true,
         onSelectColor = { c -> onUpdate(true) { it.copy(textBgColor = c) } },
-        onOpenCustomPicker = { onOpenColorPicker("Text Background", obj.textBgColor) { c -> onUpdate(true) { it.copy(textBgColor = c) } } },
+        onOpenCustomPicker = { onOpenColorPicker(strings.textBoxFill, obj.textBgColor) { c -> onUpdate(true) { it.copy(textBgColor = c) } } },
       )
     }
 
     ObjectType.GROUP -> {
-      SectionHeader("Group Container")
-      Text("Transforms applied to this group animate all child layers together.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      SectionHeader(strings.groupContainerHeader)
+      Text(strings.groupContainerHint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
   }
 
@@ -596,10 +687,14 @@ private fun ObjectPropertiesEditor(
   }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun AnimateInspectorTab(
   state: StudioUiState,
+  motionRecorderRequester: BringIntoViewRequester,
+  keyframeControlsRequester: BringIntoViewRequester,
+  presetsRequester: BringIntoViewRequester,
+  onReportBounds: (TutorialTarget, Rect) -> Unit,
   onStartRecording: () -> Unit,
   onStopRecording: () -> Unit,
   onPauseRecording: () -> Unit,
@@ -614,7 +709,7 @@ private fun AnimateInspectorTab(
   onAddPropertyKeyframe: (String, KeyframeProperty) -> Unit,
   onDeleteKeyframe: (String, String) -> Unit,
   onUpdateKeyframeEasing: (String, String, EasingType) -> Unit,
-  onApplyPreset: (AnimationPreset, Long) -> Unit,
+  onApplyPreset: (AnimationPreset, Long, Float, Int) -> Unit,
   onSaveCustomPreset: (String) -> Unit,
   onApplyCustomPreset: (CustomMotionPreset, Long, Float) -> Unit,
   onPreviewCustomPreset: (CustomMotionPreset) -> Unit,
@@ -628,8 +723,12 @@ private fun AnimateInspectorTab(
   onDuplicateAnimation: (String) -> Unit,
   onClearTrack: (String) -> Unit,
 ) {
+  val strings = LocalAppStrings.current
   val obj = state.primarySelectedObject
   var presetDurationMs by remember { mutableFloatStateOf(1000f) }
+  var presetIntensity by remember { mutableFloatStateOf(1f) }
+  var selectedCategory by remember { mutableStateOf(PresetCategory.ALL) }
+  var targetPresetColor by remember { mutableIntStateOf(0xFFF43F5E.toInt()) }
 
   // 1. Touch-Based Motion Recording Card
   Surface(
@@ -637,17 +736,19 @@ private fun AnimateInspectorTab(
     color = MaterialTheme.colorScheme.surfaceVariant,
     modifier = Modifier
       .fillMaxWidth()
+      .bringIntoViewRequester(motionRecorderRequester)
+      .onGloballyPositioned { coords -> onReportBounds(TutorialTarget.MOTION_RECORDER, coords.boundsInRoot()) }
       .border(1.dp, if (state.recordingState != RecordingState.IDLE) StudioRecordRed else MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp)),
   ) {
     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-        Text("Touch Motion Recording", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        Text(strings.touchMotionRecording, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
         if (state.recordingState != RecordingState.IDLE) {
           Text(formatTimeMs(state.recordingElapsedMs), color = StudioRecordRed, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
         }
       }
       Text(
-        "Press Record, then drag, pinch-scale, or rotate the selected object directly on the canvas.",
+        strings.recordingInstructions,
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
@@ -661,7 +762,7 @@ private fun AnimateInspectorTab(
           ) {
             Icon(Icons.Default.FiberManualRecord, null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
-            Text("Record Motion", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+            Text(strings.recordMotionBtn, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
           }
         }
         if (obj != null && (obj.track.hasRecordedMotion || obj.track.keyframes.isNotEmpty())) {
@@ -669,12 +770,12 @@ private fun AnimateInspectorTab(
             OutlinedButton(onClick = onReplayRecorded, modifier = Modifier.weight(1f)) {
               Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(16.dp))
               Spacer(Modifier.width(4.dp))
-              Text("Replay", style = MaterialTheme.typography.labelSmall)
+              Text(strings.replayBtn, style = MaterialTheme.typography.labelSmall)
             }
             OutlinedButton(onClick = onRecordAgain, modifier = Modifier.weight(1f)) {
               Icon(Icons.Default.Replay, null, modifier = Modifier.size(16.dp))
               Spacer(Modifier.width(4.dp))
-              Text("Record Again", style = MaterialTheme.typography.labelSmall)
+              Text(strings.recordAgainBtn, style = MaterialTheme.typography.labelSmall)
             }
           }
         }
@@ -687,7 +788,7 @@ private fun AnimateInspectorTab(
           ) {
             Icon(Icons.Default.Stop, null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(4.dp))
-            Text("Stop", style = MaterialTheme.typography.labelSmall)
+            Text(strings.stopBtn, style = MaterialTheme.typography.labelSmall)
           }
           OutlinedButton(
             onClick = { if (state.recordingState == RecordingState.RECORDING) onPauseRecording() else onResumeRecording() },
@@ -695,20 +796,20 @@ private fun AnimateInspectorTab(
           ) {
             Icon(if (state.recordingState == RecordingState.RECORDING) Icons.Default.Pause else Icons.Default.PlayArrow, null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(4.dp))
-            Text(if (state.recordingState == RecordingState.RECORDING) "Pause" else "Resume", style = MaterialTheme.typography.labelSmall)
+            Text(if (state.recordingState == RecordingState.RECORDING) strings.pauseBtn else strings.resumeBtn, style = MaterialTheme.typography.labelSmall)
           }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
           OutlinedButton(onClick = onCancelRecording, modifier = Modifier.weight(1f)) {
-            Text("Cancel", style = MaterialTheme.typography.labelSmall)
+            Text(strings.cancel, style = MaterialTheme.typography.labelSmall)
           }
           OutlinedButton(onClick = onRecordAgain, modifier = Modifier.weight(1f)) {
-            Text("Restart Rec", style = MaterialTheme.typography.labelSmall)
+            Text(strings.restartRecBtn, style = MaterialTheme.typography.labelSmall)
           }
         }
         // Live Opacity slider during recording!
         val liveOp = state.liveRecordingTransform?.opacity ?: 1f
-        LabeledSlider("Live Opacity", liveOp, 0.05f..1f, "${(liveOp * 100).roundToInt()}%") { v ->
+        LabeledSlider(strings.liveOpacity, liveOp, 0.05f..1f, "${(liveOp * 100).roundToInt()}%") { v ->
           onCaptureLiveOpacity(v)
         }
       }
@@ -716,43 +817,43 @@ private fun AnimateInspectorTab(
   }
 
   if (obj == null) {
-    EmptySelectionHint("Select an object to edit keyframes, presets, and motion settings.")
+    EmptySelectionHint(strings.selectAnimateHint)
     return
   }
 
   // 2. Track Post-Recording & Loop Controls
   if (obj.track.keyframes.isNotEmpty()) {
-    SectionHeader("Track Timing & Loop", trailing = {
-      Text("Clear", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.clickable { onClearTrack(obj.id) })
+    SectionHeader(strings.trackTimingLoop, trailing = {
+      Text(strings.clear, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.clickable { onClearTrack(obj.id) })
     })
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
       LoopMode.entries.forEach { mode ->
         FilterChip(
           selected = obj.track.loopMode == mode,
           onClick = { onSetLoopMode(obj.id, mode) },
-          label = { Text(mode.label, style = MaterialTheme.typography.labelSmall) },
+          label = { Text(strings.loopModeLabels[mode] ?: mode.label, style = MaterialTheme.typography.labelSmall) },
         )
       }
     }
-    LabeledSlider("Playback Speed", obj.track.speedMultiplier, 0.25f..3f, "%.2fx".format(obj.track.speedMultiplier)) { v ->
+    LabeledSlider(strings.playbackSpeed, obj.track.speedMultiplier, 0.25f..3f, "%.2fx".format(obj.track.speedMultiplier)) { v ->
       onSetSpeedMultiplier(obj.id, v)
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
       OutlinedButton(onClick = { onReverseAnimation(obj.id) }) {
         Icon(Icons.Default.SwapHoriz, null, modifier = Modifier.size(15.dp))
         Spacer(Modifier.width(4.dp))
-        Text("Reverse", style = MaterialTheme.typography.labelSmall)
+        Text(strings.reverseBtn, style = MaterialTheme.typography.labelSmall)
       }
       OutlinedButton(onClick = { onScaleAnimationDuration(obj.id, 0.7f) }) {
-        Text("Speed Up", style = MaterialTheme.typography.labelSmall)
+        Text(strings.speedUpBtn, style = MaterialTheme.typography.labelSmall)
       }
       OutlinedButton(onClick = { onScaleAnimationDuration(obj.id, 1.4f) }) {
-        Text("Slow Down", style = MaterialTheme.typography.labelSmall)
+        Text(strings.slowDownBtn, style = MaterialTheme.typography.labelSmall)
       }
       OutlinedButton(onClick = { onDuplicateAnimation(obj.id) }) {
         Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(15.dp))
         Spacer(Modifier.width(4.dp))
-        Text("Duplicate", style = MaterialTheme.typography.labelSmall)
+        Text(strings.duplicate, style = MaterialTheme.typography.labelSmall)
       }
     }
   }
@@ -760,92 +861,93 @@ private fun AnimateInspectorTab(
   HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
   // 3. Manual Keyframes & Easing
-  SectionHeader("Manual Keyframes (${formatTimeMs(state.currentTimeMs)})")
-  Row(
-    modifier = Modifier.fillMaxWidth(),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.SpaceBetween,
+  Column(
+    modifier = Modifier
+      .fillMaxWidth()
+      .bringIntoViewRequester(keyframeControlsRequester)
+      .onGloballyPositioned { coords -> onReportBounds(TutorialTarget.KEYFRAME_CONTROLS, coords.boundsInRoot()) },
+    verticalArrangement = Arrangement.spacedBy(8.dp),
   ) {
-    Text("Auto-Keyframe on Edit", style = MaterialTheme.typography.bodySmall)
-    Switch(checked = state.autoKeyframeEnabled, onCheckedChange = { onToggleAutoKeyframe() })
-  }
-
-  Button(
-    onClick = onAddManualKeyframe,
-    modifier = Modifier.fillMaxWidth().testTag("add_keyframe_button"),
-    colors = ButtonDefaults.buttonColors(containerColor = StudioKeyframeAmber, contentColor = Color.Black),
-  ) {
-    Icon(Icons.Default.Diamond, null, modifier = Modifier.size(16.dp))
-    Spacer(Modifier.width(6.dp))
-    Text("Add Keyframe at ${formatTimeMs(state.currentTimeMs)}", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
-  }
-
-  Text("Easing Curve", style = MaterialTheme.typography.labelSmall)
-  FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-    EasingType.entries.forEach { easing ->
-      FilterChip(
-        selected = state.selectedEasing == easing,
-        onClick = { onSetEasing(easing) },
-        label = { Text(easing.label, style = MaterialTheme.typography.labelSmall) },
-      )
+    SectionHeader("${strings.manualKeyframesHeader} (${formatTimeMs(state.currentTimeMs)})")
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      Text(strings.autoKeyframeOnEdit, style = MaterialTheme.typography.bodySmall)
+      Switch(checked = state.autoKeyframeEnabled, onCheckedChange = { onToggleAutoKeyframe() })
     }
-  }
 
-  Text("Keyframe Single Property", style = MaterialTheme.typography.labelSmall)
-  FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-    listOf(
-      KeyframeProperty.X,
-      KeyframeProperty.Y,
-      KeyframeProperty.ROTATION,
-      KeyframeProperty.SCALE_X,
-      KeyframeProperty.OPACITY,
-      KeyframeProperty.WIDTH,
-      KeyframeProperty.HEIGHT,
-      KeyframeProperty.FILL_COLOR,
-    ).forEach { prop ->
-      FilterChip(
-        selected = false,
-        onClick = { onAddPropertyKeyframe(obj.id, prop) },
-        label = { Text("+ ${prop.label}", style = MaterialTheme.typography.labelSmall) },
-      )
+    Button(
+      onClick = onAddManualKeyframe,
+      modifier = Modifier.fillMaxWidth().testTag("add_keyframe_button"),
+      colors = ButtonDefaults.buttonColors(containerColor = StudioKeyframeAmber, contentColor = Color.Black),
+    ) {
+      Icon(Icons.Default.Diamond, null, modifier = Modifier.size(16.dp))
+      Spacer(Modifier.width(6.dp))
+      Text("${strings.addKeyframeAt} ${formatTimeMs(state.currentTimeMs)}", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
     }
-  }
 
-  // Keyframes at selected timestamp (or nearest)
-  val inspectTime = state.selectedKeyframeTimeMs ?: state.currentTimeMs
-  val kfsAtTime = obj.track.keyframes.filter { kotlin.math.abs(it.timeMs - inspectTime) <= 40L }
-  if (kfsAtTime.isNotEmpty()) {
-    SectionHeader("Keyframes @ ${formatTimeMs(kfsAtTime.first().timeMs)}")
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-      kfsAtTime.forEach { kf ->
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = "${kf.property.label}: ${if (kf.property.isColor) "#%08X".format(kf.colorValue ?: 0) else "%.1f".format(kf.value)}",
-              style = MaterialTheme.typography.labelSmall,
-              fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-              text = "Easing: ${kf.easing.label} (tap to cycle)",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.primary,
-              modifier = Modifier.clickable {
-                val all = EasingType.entries
-                val next = all[(kf.easing.ordinal + 1) % all.size]
-                onUpdateKeyframeEasing(obj.id, kf.id, next)
-              },
-            )
-          }
-          IconButton(onClick = { onDeleteKeyframe(obj.id, kf.id) }, modifier = Modifier.size(30.dp)) {
-            Icon(Icons.Default.Delete, contentDescription = "Delete Keyframe", modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
+    Text(strings.easingCurve, style = MaterialTheme.typography.labelSmall)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+      EasingType.entries.forEach { easing ->
+        FilterChip(
+          selected = state.selectedEasing == easing,
+          onClick = { onSetEasing(easing) },
+          label = { Text(strings.easingLabels[easing] ?: easing.label, style = MaterialTheme.typography.labelSmall) },
+        )
+      }
+    }
+
+    Text(strings.keyframeSingleProp, style = MaterialTheme.typography.labelSmall)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+      KeyframeProperty.entries.forEach { prop ->
+        FilterChip(
+          selected = false,
+          onClick = { onAddPropertyKeyframe(obj.id, prop) },
+          label = { Text("+ ${strings.keyframePropLabels[prop] ?: prop.label}", style = MaterialTheme.typography.labelSmall) },
+        )
+      }
+    }
+
+    // Keyframes at selected timestamp (or nearest)
+    val inspectTime = state.selectedKeyframeTimeMs ?: state.currentTimeMs
+    val kfsAtTime = obj.track.keyframes.filter { abs(it.timeMs - inspectTime) <= 40L }
+    if (kfsAtTime.isNotEmpty()) {
+      SectionHeader("${strings.keyframesAtHeader} ${formatTimeMs(kfsAtTime.first().timeMs)}")
+      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        kfsAtTime.forEach { kf ->
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .clip(RoundedCornerShape(8.dp))
+              .background(MaterialTheme.colorScheme.surfaceVariant)
+              .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              val propTitle = strings.keyframePropLabels[kf.property] ?: kf.property.label
+              Text(
+                text = "$propTitle: ${if (kf.property.isColor) "#%08X".format(kf.colorValue ?: 0) else "%.1f".format(kf.value)}",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+              )
+              val easeTitle = strings.easingLabels[kf.easing] ?: kf.easing.label
+              Text(
+                text = "${strings.easingCurve}: $easeTitle (${strings.tapToCycleEasing})",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.clickable {
+                  val all = EasingType.entries
+                  val next = all[(kf.easing.ordinal + 1) % all.size]
+                  onUpdateKeyframeEasing(obj.id, kf.id, next)
+                },
+              )
+            }
+            IconButton(onClick = { onDeleteKeyframe(obj.id, kf.id) }, modifier = Modifier.size(30.dp)) {
+              Icon(Icons.Default.Delete, contentDescription = strings.delete, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
+            }
           }
         }
       }
@@ -868,18 +970,75 @@ private fun AnimateInspectorTab(
 
   HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-  // 5. All 17 Animation Presets
-  SectionHeader("Built-in Animation Presets")
-  LabeledSlider("Preset Duration", presetDurationMs, 300f..3500f, "%.1fs".format(presetDurationMs / 1000f)) {
-    presetDurationMs = it
-  }
-  FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-    AnimationPreset.entries.forEach { preset ->
-      FilterChip(
-        selected = false,
-        onClick = { onApplyPreset(preset, presetDurationMs.roundToInt().toLong()) },
-        label = { Text(preset.label, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+  // 5. Expanded Categorized Built-in Animation Presets
+  Column(
+    modifier = Modifier
+      .fillMaxWidth()
+      .bringIntoViewRequester(presetsRequester)
+      .onGloballyPositioned { coords -> onReportBounds(TutorialTarget.ANIMATION_PRESETS, coords.boundsInRoot()) },
+    verticalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    SectionHeader(strings.builtInPresetsHeader)
+
+    // Category filter tabs
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .horizontalScroll(rememberScrollState()),
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      PresetCategory.entries.forEach { cat ->
+        FilterChip(
+          selected = selectedCategory == cat,
+          onClick = { selectedCategory = cat },
+          label = { Text(strings.presetCategoryLabel(cat), style = MaterialTheme.typography.labelSmall) },
+        )
+      }
+    }
+
+    LabeledSlider(strings.presetDuration, presetDurationMs, 300f..4000f, "%.1fs".format(presetDurationMs / 1000f)) {
+      presetDurationMs = it
+    }
+    LabeledSlider(strings.presetIntensity, presetIntensity, 0.25f..2.5f, "%.2fx".format(presetIntensity)) {
+      presetIntensity = it
+    }
+
+    if (selectedCategory == PresetCategory.COLOR || selectedCategory == PresetCategory.ALL) {
+      Text(strings.targetColor, style = MaterialTheme.typography.labelSmall)
+      ColorSwatchRow(
+        selectedColor = targetPresetColor,
+        onSelectColor = { targetPresetColor = it },
       )
+    }
+
+    val filteredPresets = remember(selectedCategory) {
+      AnimationPreset.entries.filter {
+        selectedCategory == PresetCategory.ALL || it.category == selectedCategory
+      }
+    }
+
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+      filteredPresets.forEach { preset ->
+        FilterChip(
+          selected = false,
+          onClick = {
+            onApplyPreset(
+              preset,
+              presetDurationMs.roundToInt().toLong(),
+              presetIntensity,
+              targetPresetColor,
+            )
+          },
+          label = {
+            Text(
+              strings.presetLabels[preset] ?: preset.label,
+              style = MaterialTheme.typography.labelSmall,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          },
+        )
+      }
     }
   }
 }
@@ -895,12 +1054,16 @@ private fun SceneSettingsTab(
   onSetShowGrid: (Boolean) -> Unit,
   onSetSnapGrid: (Boolean) -> Unit,
   onSetSnapGuides: (Boolean) -> Unit,
+  onSelectLanguage: (AppLanguage) -> Unit,
+  onReplayTutorial: () -> Unit,
 ) {
+  val strings = LocalAppStrings.current
   val proj = state.project
   var customW by remember(proj.id, proj.canvasWidth) { mutableStateOf(proj.canvasWidth.toString()) }
   var customH by remember(proj.id, proj.canvasHeight) { mutableStateOf(proj.canvasHeight.toString()) }
+  var showLangMenu by remember { mutableStateOf(false) }
 
-  SectionHeader("Canvas Dimensions")
+  SectionHeader(strings.canvasDimensionsHeader)
   FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
     AspectPreset.entries.forEach { preset ->
       FilterChip(
@@ -914,7 +1077,7 @@ private fun SceneSettingsTab(
             onUpdateSceneDimensions(AspectPreset.CUSTOM, proj.canvasWidth, proj.canvasHeight, proj.durationMs, proj.fps)
           }
         },
-        label = { Text(preset.label, style = MaterialTheme.typography.labelSmall) },
+        label = { Text(strings.aspectLabels[preset] ?: preset.label, style = MaterialTheme.typography.labelSmall) },
       )
     }
   }
@@ -923,14 +1086,14 @@ private fun SceneSettingsTab(
     OutlinedTextField(
       value = customW,
       onValueChange = { customW = it.filter { ch -> ch.isDigit() }.take(4) },
-      label = { Text("Width") },
+      label = { Text(strings.widthLabel) },
       singleLine = true,
       modifier = Modifier.weight(1f),
     )
     OutlinedTextField(
       value = customH,
       onValueChange = { customH = it.filter { ch -> ch.isDigit() }.take(4) },
-      label = { Text("Height") },
+      label = { Text(strings.heightLabel) },
       singleLine = true,
       modifier = Modifier.weight(1f),
     )
@@ -939,12 +1102,12 @@ private fun SceneSettingsTab(
       val h = customH.toIntOrNull() ?: proj.canvasHeight
       onUpdateSceneDimensions(AspectPreset.CUSTOM, w, h, proj.durationMs, proj.fps)
     }) {
-      Text("Set")
+      Text(strings.setLabel)
     }
   }
 
   LabeledSlider(
-    label = "Timeline Duration",
+    label = strings.timelineDurationLabel,
     value = proj.durationMs / 1000f,
     range = 2f..30f,
     valueText = "%.1fs".format(proj.durationMs / 1000f),
@@ -952,7 +1115,7 @@ private fun SceneSettingsTab(
     onUpdateSceneDimensions(proj.aspectPreset, proj.canvasWidth, proj.canvasHeight, (sec * 1000f).roundToInt().toLong(), proj.fps)
   }
 
-  Text("Frame Rate (FPS)", style = MaterialTheme.typography.labelSmall)
+  Text(strings.frameRateFps, style = MaterialTheme.typography.labelSmall)
   Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
     listOf(24, 30, 60).forEach { fpsOpt ->
       FilterChip(
@@ -964,52 +1127,52 @@ private fun SceneSettingsTab(
   }
 
   HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-  SectionHeader("Scene Background")
+  SectionHeader(strings.sceneBackgroundHeader)
 
   FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
     BackgroundType.entries.forEach { bgType ->
       FilterChip(
         selected = proj.background.type == bgType,
         onClick = { onUpdateBackground { it.copy(type = bgType) } },
-        label = { Text(bgType.name.lowercase().replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.labelSmall) },
+        label = { Text(strings.backgroundTypeLabels[bgType] ?: bgType.name, style = MaterialTheme.typography.labelSmall) },
       )
     }
   }
 
   when (proj.background.type) {
     BackgroundType.SOLID -> {
-      Text("Background Color", style = MaterialTheme.typography.labelSmall)
+      Text(strings.backgroundColor, style = MaterialTheme.typography.labelSmall)
       ColorSwatchRow(
         selectedColor = proj.background.solidColor,
         onSelectColor = { c -> onUpdateBackground { it.copy(solidColor = c) } },
-        onOpenCustomPicker = { onOpenColorPicker("Background Color", proj.background.solidColor) { c -> onUpdateBackground { it.copy(solidColor = c) } } },
+        onOpenCustomPicker = { onOpenColorPicker(strings.backgroundColor, proj.background.solidColor) { c -> onUpdateBackground { it.copy(solidColor = c) } } },
       )
     }
     BackgroundType.GRADIENT -> {
-      Text("Gradient Start", style = MaterialTheme.typography.labelSmall)
+      Text(strings.gradientStart, style = MaterialTheme.typography.labelSmall)
       ColorSwatchRow(
         selectedColor = proj.background.gradientStartColor,
         onSelectColor = { c -> onUpdateBackground { it.copy(gradientStartColor = c) } },
-        onOpenCustomPicker = { onOpenColorPicker("Gradient Start", proj.background.gradientStartColor) { c -> onUpdateBackground { it.copy(gradientStartColor = c) } } },
+        onOpenCustomPicker = { onOpenColorPicker(strings.gradientStart, proj.background.gradientStartColor) { c -> onUpdateBackground { it.copy(gradientStartColor = c) } } },
       )
-      Text("Gradient End", style = MaterialTheme.typography.labelSmall)
+      Text(strings.gradientEnd, style = MaterialTheme.typography.labelSmall)
       ColorSwatchRow(
         selectedColor = proj.background.gradientEndColor,
         onSelectColor = { c -> onUpdateBackground { it.copy(gradientEndColor = c) } },
-        onOpenCustomPicker = { onOpenColorPicker("Gradient End", proj.background.gradientEndColor) { c -> onUpdateBackground { it.copy(gradientEndColor = c) } } },
+        onOpenCustomPicker = { onOpenColorPicker(strings.gradientEnd, proj.background.gradientEndColor) { c -> onUpdateBackground { it.copy(gradientEndColor = c) } } },
       )
       FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         GradientDirection.entries.forEach { dir ->
           FilterChip(
             selected = proj.background.gradientDirection == dir,
             onClick = { onUpdateBackground { it.copy(gradientDirection = dir) } },
-            label = { Text(dir.label, style = MaterialTheme.typography.labelSmall) },
+            label = { Text(strings.gradientDirLabels[dir] ?: dir.label, style = MaterialTheme.typography.labelSmall) },
           )
         }
       }
     }
     BackgroundType.IMAGE -> {
-      Text("Built-in Studio Backdrops", style = MaterialTheme.typography.labelSmall)
+      Text(strings.builtInBackdrops, style = MaterialTheme.typography.labelSmall)
       FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         listOf(
           "img_bg_sunset_studio" to "Sunset Hills",
@@ -1024,30 +1187,89 @@ private fun SceneSettingsTab(
         }
       }
       OutlinedButton(onClick = onPickBackgroundImage, modifier = Modifier.fillMaxWidth()) {
-        Text("Import Custom Background Image", style = MaterialTheme.typography.labelSmall)
+        Text(strings.importCustomBgImage, style = MaterialTheme.typography.labelSmall)
       }
-      LabeledSlider("Image Opacity", proj.background.imageOpacity, 0.1f..1f, "${(proj.background.imageOpacity * 100).roundToInt()}%") { v ->
+      LabeledSlider(strings.imageOpacity, proj.background.imageOpacity, 0.1f..1f, "${(proj.background.imageOpacity * 100).roundToInt()}%") { v ->
         onUpdateBackground { it.copy(imageOpacity = v) }
       }
     }
     BackgroundType.TRANSPARENT -> {
-      Text("Transparent canvas exports with alpha channel in Animated GIF.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      Text(strings.transparentBgHint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
   }
 
   HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-  SectionHeader("Grid & Alignment")
+  SectionHeader(strings.gridAlignmentHeader)
   Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-    Text("Show Grid", style = MaterialTheme.typography.bodySmall)
+    Text(strings.showGrid, style = MaterialTheme.typography.bodySmall)
     Switch(checked = state.showGrid, onCheckedChange = onSetShowGrid)
   }
   Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-    Text("Snap to Grid", style = MaterialTheme.typography.bodySmall)
+    Text(strings.snapToGrid, style = MaterialTheme.typography.bodySmall)
     Switch(checked = state.snapToGrid, onCheckedChange = onSetSnapGrid)
   }
   Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-    Text("Smart Alignment Guides", style = MaterialTheme.typography.bodySmall)
+    Text(strings.smartGuides, style = MaterialTheme.typography.bodySmall)
     Switch(checked = state.snapToGuides, onCheckedChange = onSetSnapGuides)
+  }
+
+  HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+  SectionHeader(strings.appSettingsHeader)
+  Text(strings.appLanguageLabel, style = MaterialTheme.typography.labelSmall)
+  Box(modifier = Modifier.fillMaxWidth()) {
+    OutlinedButton(
+      onClick = { showLangMenu = true },
+      modifier = Modifier
+        .fillMaxWidth()
+        .testTag("language_selector_button"),
+    ) {
+      Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(16.dp))
+      Spacer(Modifier.width(8.dp))
+      Text(
+        text = "${state.appLanguagePref.nativeName} (${state.resolvedLanguage.nativeName})",
+        style = MaterialTheme.typography.labelSmall,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.weight(1f),
+      )
+    }
+    DropdownMenu(expanded = showLangMenu, onDismissRequest = { showLangMenu = false }) {
+      AppLanguage.selectableLanguages.forEach { lang ->
+        DropdownMenuItem(
+          text = {
+            Text(
+              if (lang == AppLanguage.AUTO) "${lang.nativeName} • ${state.resolvedLanguage.nativeName}"
+              else "${lang.nativeName} (${lang.englishName})"
+            )
+          },
+          leadingIcon = {
+            if (state.appLanguagePref == lang) {
+              Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            }
+          },
+          onClick = {
+            showLangMenu = false
+            onSelectLanguage(lang)
+          },
+        )
+      }
+    }
+  }
+  Text(
+    text = "${strings.activeLanguageHint}: ${state.resolvedLanguage.nativeName}",
+    style = MaterialTheme.typography.bodySmall,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+  )
+
+  OutlinedButton(
+    onClick = onReplayTutorial,
+    modifier = Modifier
+      .fillMaxWidth()
+      .testTag("replay_tutorial_button"),
+  ) {
+    Icon(Icons.AutoMirrored.Filled.HelpOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+    Spacer(Modifier.width(6.dp))
+    Text(strings.replayTutorialBtn, style = MaterialTheme.typography.labelSmall)
   }
 }
 

@@ -2,32 +2,41 @@ package com.example.engine
 
 import com.example.model.AnimationPreset
 import com.example.model.AnimationTrack
+import com.example.model.CustomMotionPreset
 import com.example.model.EasingType
 import com.example.model.Keyframe
 import com.example.model.KeyframeProperty
+import com.example.model.LoopMode
+import com.example.model.NormalizedPoint
+import com.example.model.ObjectType
+import com.example.model.RelativeKeyframe
 import com.example.model.SceneObject
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 data class MotionSample(
   val timeMs: Long,
   val x: Float,
   val y: Float,
+  val width: Float = 240f,
+  val height: Float = 240f,
   val rotation: Float,
   val scaleX: Float,
   val scaleY: Float,
   val opacity: Float,
+  val fillColor: Int = 0xFF38BDF8.toInt(),
+  val strokeColor: Int = 0xFFFFFFFF.toInt(),
 )
 
 object MotionRecorderProcessor {
 
   /**
-   * Converts raw touch-motion samples into smooth, velocity-preserving editable keyframes.
-   * Uses a light Gaussian-like moving window filter to remove finger jitter while keeping
-   * original timing, pauses, curves, and direction changes, followed by Ramer-Douglas-Peucker
-   * simplification per property track.
+   * Converts raw touch-motion & live property-edit samples into smooth, velocity-preserving
+   * editable keyframes covering Position (X, Y), Dimensions (Width, Height), Rotation,
+   * Scale (Scale X, Scale Y), Opacity, Fill Color, and Stroke Color.
    */
   fun processSamplesToKeyframes(
     rawSamples: List<MotionSample>,
@@ -48,7 +57,7 @@ object MotionRecorderProcessor {
       return sampleToKeyframes(s, EasingType.SMOOTH, isRecorded = true)
     }
 
-    // Light 3-point weighted smoothing for x/y/rotation/scale (endpoints preserved!)
+    // Light 3-point weighted smoothing for spatial/scale scalars (endpoints preserved)
     val smoothed = deduplicated.mapIndexed { idx, s ->
       if (idx == 0 || idx == deduplicated.lastIndex) {
         s
@@ -58,6 +67,8 @@ object MotionRecorderProcessor {
         s.copy(
           x = prev.x * 0.2f + s.x * 0.6f + next.x * 0.2f,
           y = prev.y * 0.2f + s.y * 0.6f + next.y * 0.2f,
+          width = prev.width * 0.2f + s.width * 0.6f + next.width * 0.2f,
+          height = prev.height * 0.2f + s.height * 0.6f + next.height * 0.2f,
           rotation = prev.rotation * 0.2f + s.rotation * 0.6f + next.rotation * 0.2f,
           scaleX = prev.scaleX * 0.2f + s.scaleX * 0.6f + next.scaleX * 0.2f,
           scaleY = prev.scaleY * 0.2f + s.scaleY * 0.6f + next.scaleY * 0.2f,
@@ -67,11 +78,11 @@ object MotionRecorderProcessor {
 
     val result = mutableListOf<Keyframe>()
 
-    // 1. Simplify XY motion path together in 2D space+time so curved trajectories stay faithful
+    // 1. Simplify XY motion path together in 2D space+time
     val posTolerance = max(2.5f, canvasDiagonal * 0.0022f)
     val keptPositionIndices = simplifyXyPathWithTime(smoothed, posTolerance)
-    val xValuesChanged = hasVariation(smoothed.map { it.x }, 1.5f)
-    val yValuesChanged = hasVariation(smoothed.map { it.y }, 1.5f)
+    val xValuesChanged = hasVariation(smoothed.map { it.x }, 1.2f)
+    val yValuesChanged = hasVariation(smoothed.map { it.y }, 1.2f)
 
     if (xValuesChanged || yValuesChanged) {
       for (idx in keptPositionIndices) {
@@ -99,48 +110,118 @@ object MotionRecorderProcessor {
           )
         }
       }
-    } else {
-      // Even if user barely moved, preserve start/end position anchor
-      val first = smoothed.first()
-      result.add(Keyframe(timeMs = first.timeMs, property = KeyframeProperty.X, value = first.x, easing = EasingType.SMOOTH, isRecorded = true))
-      result.add(Keyframe(timeMs = first.timeMs, property = KeyframeProperty.Y, value = first.y, easing = EasingType.SMOOTH, isRecorded = true))
     }
 
-    // 2. Simplify Rotation
+    // 2. Width & Height (captured when edited via Properties panel or box resize handles during recording)
+    if (hasVariation(smoothed.map { it.width }, 1.2f)) {
+      val indices = simplifyScalarTrack(smoothed.map { it.timeMs to it.width }, epsilon = 1.0f)
+      indices.forEach { idx ->
+        val s = smoothed[idx]
+        result.add(Keyframe(timeMs = s.timeMs, property = KeyframeProperty.WIDTH, value = s.width, easing = EasingType.SMOOTH, isRecorded = true))
+      }
+    }
+    if (hasVariation(smoothed.map { it.height }, 1.2f)) {
+      val indices = simplifyScalarTrack(smoothed.map { it.timeMs to it.height }, epsilon = 1.0f)
+      indices.forEach { idx ->
+        val s = smoothed[idx]
+        result.add(Keyframe(timeMs = s.timeMs, property = KeyframeProperty.HEIGHT, value = s.height, easing = EasingType.SMOOTH, isRecorded = true))
+      }
+    }
+
+    // 3. Rotation
     if (hasVariation(smoothed.map { it.rotation }, 0.8f)) {
-      val indices = simplifyScalarTrack(smoothed.map { it.timeMs to it.rotation }, epsilon = 1.2f)
+      val indices = simplifyScalarTrack(smoothed.map { it.timeMs to it.rotation }, epsilon = 1.1f)
       indices.forEach { idx ->
         val s = smoothed[idx]
         result.add(Keyframe(timeMs = s.timeMs, property = KeyframeProperty.ROTATION, value = s.rotation, easing = EasingType.SMOOTH, isRecorded = true))
       }
     }
 
-    // 3. Simplify Scale X & Y
-    if (hasVariation(smoothed.map { it.scaleX }, 0.02f)) {
-      val indices = simplifyScalarTrack(smoothed.map { it.timeMs to it.scaleX }, epsilon = 0.015f)
+    // 4. Scale X & Y
+    if (hasVariation(smoothed.map { it.scaleX }, 0.015f)) {
+      val indices = simplifyScalarTrack(smoothed.map { it.timeMs to it.scaleX }, epsilon = 0.012f)
       indices.forEach { idx ->
         val s = smoothed[idx]
         result.add(Keyframe(timeMs = s.timeMs, property = KeyframeProperty.SCALE_X, value = s.scaleX, easing = EasingType.SMOOTH, isRecorded = true))
       }
     }
-    if (hasVariation(smoothed.map { it.scaleY }, 0.02f)) {
-      val indices = simplifyScalarTrack(smoothed.map { it.timeMs to it.scaleY }, epsilon = 0.015f)
+    if (hasVariation(smoothed.map { it.scaleY }, 0.015f)) {
+      val indices = simplifyScalarTrack(smoothed.map { it.timeMs to it.scaleY }, epsilon = 0.012f)
       indices.forEach { idx ->
         val s = smoothed[idx]
         result.add(Keyframe(timeMs = s.timeMs, property = KeyframeProperty.SCALE_Y, value = s.scaleY, easing = EasingType.SMOOTH, isRecorded = true))
       }
     }
 
-    // 4. Simplify Opacity
-    if (hasVariation(smoothed.map { it.opacity }, 0.02f)) {
-      val indices = simplifyScalarTrack(smoothed.map { it.timeMs to it.opacity }, epsilon = 0.015f)
+    // 5. Opacity
+    if (hasVariation(smoothed.map { it.opacity }, 0.015f)) {
+      val indices = simplifyScalarTrack(smoothed.map { it.timeMs to it.opacity }, epsilon = 0.012f)
       indices.forEach { idx ->
         val s = smoothed[idx]
         result.add(Keyframe(timeMs = s.timeMs, property = KeyframeProperty.OPACITY, value = s.opacity, easing = EasingType.SMOOTH, isRecorded = true))
       }
     }
 
+    // 6. Fill / Text Color transitions
+    extractColorTransitionKeyframes(
+      samples = deduplicated,
+      property = KeyframeProperty.FILL_COLOR,
+      colorSelector = { it.fillColor },
+      out = result,
+    )
+
+    // 7. Stroke Color transitions
+    extractColorTransitionKeyframes(
+      samples = deduplicated,
+      property = KeyframeProperty.STROKE_COLOR,
+      colorSelector = { it.strokeColor },
+      out = result,
+    )
+
+    // If user held recording without moving or editing any property, preserve initial position anchor
+    if (result.isEmpty()) {
+      val first = smoothed.first()
+      result.add(Keyframe(timeMs = first.timeMs, property = KeyframeProperty.X, value = first.x, easing = EasingType.SMOOTH, isRecorded = true))
+      result.add(Keyframe(timeMs = first.timeMs, property = KeyframeProperty.Y, value = first.y, easing = EasingType.SMOOTH, isRecorded = true))
+    }
+
     return result.sortedBy { it.timeMs }
+  }
+
+  private fun extractColorTransitionKeyframes(
+    samples: List<MotionSample>,
+    property: KeyframeProperty,
+    colorSelector: (MotionSample) -> Int,
+    out: MutableList<Keyframe>,
+  ) {
+    val firstColor = colorSelector(samples.first())
+    if (samples.all { colorSelector(it) == firstColor }) return
+
+    var lastAddedColor = firstColor
+    out.add(
+      Keyframe(
+        timeMs = samples.first().timeMs,
+        property = property,
+        colorValue = firstColor,
+        easing = EasingType.EASE_IN_OUT,
+        isRecorded = true,
+      )
+    )
+    for (i in 1 until samples.size) {
+      val c = colorSelector(samples[i])
+      if (c != lastAddedColor) {
+        out.add(
+          Keyframe(
+            timeMs = samples[i].timeMs,
+            property = property,
+            colorValue = c,
+            easing = EasingType.EASE_IN_OUT,
+            isRecorded = true,
+          )
+        )
+        lastAddedColor = c
+      }
+    }
   }
 
   private fun sampleToKeyframes(
@@ -150,10 +231,14 @@ object MotionRecorderProcessor {
   ): List<Keyframe> = listOf(
     Keyframe(timeMs = s.timeMs, property = KeyframeProperty.X, value = s.x, easing = easing, isRecorded = isRecorded),
     Keyframe(timeMs = s.timeMs, property = KeyframeProperty.Y, value = s.y, easing = easing, isRecorded = isRecorded),
+    Keyframe(timeMs = s.timeMs, property = KeyframeProperty.WIDTH, value = s.width, easing = easing, isRecorded = isRecorded),
+    Keyframe(timeMs = s.timeMs, property = KeyframeProperty.HEIGHT, value = s.height, easing = easing, isRecorded = isRecorded),
     Keyframe(timeMs = s.timeMs, property = KeyframeProperty.ROTATION, value = s.rotation, easing = easing, isRecorded = isRecorded),
     Keyframe(timeMs = s.timeMs, property = KeyframeProperty.SCALE_X, value = s.scaleX, easing = easing, isRecorded = isRecorded),
     Keyframe(timeMs = s.timeMs, property = KeyframeProperty.SCALE_Y, value = s.scaleY, easing = easing, isRecorded = isRecorded),
     Keyframe(timeMs = s.timeMs, property = KeyframeProperty.OPACITY, value = s.opacity, easing = easing, isRecorded = isRecorded),
+    Keyframe(timeMs = s.timeMs, property = KeyframeProperty.FILL_COLOR, colorValue = s.fillColor, easing = easing, isRecorded = isRecorded),
+    Keyframe(timeMs = s.timeMs, property = KeyframeProperty.STROKE_COLOR, colorValue = s.strokeColor, easing = easing, isRecorded = isRecorded),
   )
 
   private fun hasVariation(values: List<Float>, threshold: Float): Boolean {
@@ -167,10 +252,6 @@ object MotionRecorderProcessor {
     return (maxV - minV) >= threshold
   }
 
-  /**
-   * 3D Ramer-Douglas-Peucker over (x, y, normalizedTime) so both spatial curves AND
-   * pauses/speed changes along straight lines are faithfully preserved.
-   */
   private fun simplifyXyPathWithTime(samples: List<MotionSample>, epsilon: Float): List<Int> {
     if (samples.size <= 2) return samples.indices.toList()
     val keep = BooleanArray(samples.size)
@@ -178,7 +259,6 @@ object MotionRecorderProcessor {
     keep[samples.lastIndex] = true
 
     val totalDuration = max(1L, samples.last().timeMs - samples.first().timeMs).toFloat()
-    // Estimate total spatial path length to scale time dimension proportionally
     var pathLen = 0f
     for (i in 1 until samples.size) {
       pathLen += hypot(samples[i].x - samples[i - 1].x, samples[i].y - samples[i - 1].y)
@@ -230,7 +310,6 @@ object MotionRecorderProcessor {
     }
 
     recurse(0, samples.lastIndex)
-    // Also guarantee minimum sampling interval (e.g., <= 250ms gap during active motion) for smooth spline
     val finalIndices = mutableListOf<Int>()
     var lastKeptTime = samples.first().timeMs
     for (i in samples.indices) {
@@ -315,6 +394,14 @@ object MotionRecorderProcessor {
     )
   }
 
+  fun recommendedLoopModeForPreset(preset: AnimationPreset): LoopMode = when (preset) {
+    AnimationPreset.CONTINUOUS_SPIN,
+    AnimationPreset.COLOR_CYCLING,
+    AnimationPreset.FLOATING,
+    AnimationPreset.SWING -> LoopMode.LOOP
+    else -> LoopMode.NONE
+  }
+
   fun generatePresetKeyframes(
     obj: SceneObject,
     preset: AnimationPreset,
@@ -322,49 +409,146 @@ object MotionRecorderProcessor {
     durationMs: Long = 1000L,
     canvasWidth: Int,
     canvasHeight: Int,
+    intensity: Float = 1f,
+    secondaryColor: Int = 0xFFF43F5E.toInt(),
   ): List<Keyframe> {
     val t0 = startTimeMs.coerceAtLeast(0L)
     val d = durationMs.coerceAtLeast(200L)
     val t1 = t0 + d
-    val offX = canvasWidth * 0.45f + obj.width * 0.6f
-    val offY = canvasHeight * 0.45f + obj.height * 0.6f
+    val k = intensity.coerceIn(0.25f, 2.5f)
+    val offX = (canvasWidth * 0.28f) * k
+    val offY = (canvasHeight * 0.28f) * k
+    val fullOffX = (canvasWidth * 0.48f + obj.width * 0.6f) * min(1.5f, k)
+    val startColor = if (obj.type == ObjectType.TEXT) obj.textColor else obj.fillColor
 
     return when (preset) {
-      AnimationPreset.FADE_IN -> listOf(
-        Keyframe(timeMs = t0, property = KeyframeProperty.OPACITY, value = 0f, easing = EasingType.EASE_OUT),
-        Keyframe(timeMs = t1, property = KeyframeProperty.OPACITY, value = obj.opacity, easing = EasingType.EASE_OUT),
+      // --- POSITION ---
+      AnimationPreset.MOVE_LEFT -> listOf(
+        Keyframe(timeMs = t0, property = KeyframeProperty.X, value = obj.x, easing = EasingType.EASE_IN_OUT),
+        Keyframe(timeMs = t1, property = KeyframeProperty.X, value = obj.x - offX, easing = EasingType.EASE_IN_OUT),
       )
-      AnimationPreset.FADE_OUT -> listOf(
-        Keyframe(timeMs = t0, property = KeyframeProperty.OPACITY, value = obj.opacity, easing = EasingType.EASE_IN),
-        Keyframe(timeMs = t1, property = KeyframeProperty.OPACITY, value = 0f, easing = EasingType.EASE_IN),
+      AnimationPreset.MOVE_RIGHT -> listOf(
+        Keyframe(timeMs = t0, property = KeyframeProperty.X, value = obj.x, easing = EasingType.EASE_IN_OUT),
+        Keyframe(timeMs = t1, property = KeyframeProperty.X, value = obj.x + offX, easing = EasingType.EASE_IN_OUT),
+      )
+      AnimationPreset.MOVE_UP -> listOf(
+        Keyframe(timeMs = t0, property = KeyframeProperty.Y, value = obj.y, easing = EasingType.EASE_IN_OUT),
+        Keyframe(timeMs = t1, property = KeyframeProperty.Y, value = obj.y - offY, easing = EasingType.EASE_IN_OUT),
+      )
+      AnimationPreset.MOVE_DOWN -> listOf(
+        Keyframe(timeMs = t0, property = KeyframeProperty.Y, value = obj.y, easing = EasingType.EASE_IN_OUT),
+        Keyframe(timeMs = t1, property = KeyframeProperty.Y, value = obj.y + offY, easing = EasingType.EASE_IN_OUT),
       )
       AnimationPreset.MOVE_IN -> listOf(
-        Keyframe(timeMs = t0, property = KeyframeProperty.X, value = -obj.width, easing = EasingType.EASE_OUT),
+        Keyframe(timeMs = t0, property = KeyframeProperty.X, value = obj.x - fullOffX, easing = EasingType.EASE_OUT),
         Keyframe(timeMs = t1, property = KeyframeProperty.X, value = obj.x, easing = EasingType.EASE_OUT),
         Keyframe(timeMs = t0, property = KeyframeProperty.OPACITY, value = 0f, easing = EasingType.EASE_OUT),
         Keyframe(timeMs = t0 + d / 3, property = KeyframeProperty.OPACITY, value = obj.opacity, easing = EasingType.EASE_OUT),
       )
       AnimationPreset.MOVE_OUT -> listOf(
         Keyframe(timeMs = t0, property = KeyframeProperty.X, value = obj.x, easing = EasingType.EASE_IN),
-        Keyframe(timeMs = t1, property = KeyframeProperty.X, value = canvasWidth + obj.width, easing = EasingType.EASE_IN),
+        Keyframe(timeMs = t1, property = KeyframeProperty.X, value = obj.x + fullOffX, easing = EasingType.EASE_IN),
         Keyframe(timeMs = t0 + (d * 2) / 3, property = KeyframeProperty.OPACITY, value = obj.opacity, easing = EasingType.EASE_IN),
         Keyframe(timeMs = t1, property = KeyframeProperty.OPACITY, value = 0f, easing = EasingType.EASE_IN),
       )
-      AnimationPreset.SLIDE_LEFT -> listOf(
-        Keyframe(timeMs = t0, property = KeyframeProperty.X, value = obj.x + offX, easing = EasingType.EASE_OUT),
-        Keyframe(timeMs = t1, property = KeyframeProperty.X, value = obj.x, easing = EasingType.EASE_OUT),
+      AnimationPreset.BOUNCE -> listOf(
+        Keyframe(timeMs = t0, property = KeyframeProperty.Y, value = obj.y - 160f * k, easing = EasingType.BOUNCE),
+        Keyframe(timeMs = t1, property = KeyframeProperty.Y, value = obj.y, easing = EasingType.BOUNCE),
       )
-      AnimationPreset.SLIDE_RIGHT -> listOf(
-        Keyframe(timeMs = t0, property = KeyframeProperty.X, value = obj.x - offX, easing = EasingType.EASE_OUT),
-        Keyframe(timeMs = t1, property = KeyframeProperty.X, value = obj.x, easing = EasingType.EASE_OUT),
+      AnimationPreset.SHAKE -> {
+        val steps = 8
+        val kfs = mutableListOf<Keyframe>()
+        val amp = 26f * k
+        for (i in 0..steps) {
+          val t = t0 + (d * i) / steps
+          val offset = when {
+            i == 0 || i == steps -> 0f
+            i % 2 == 1 -> -amp
+            else -> amp
+          }
+          kfs.add(Keyframe(timeMs = t, property = KeyframeProperty.X, value = obj.x + offset, easing = EasingType.LINEAR))
+        }
+        kfs
+      }
+      AnimationPreset.FLOATING -> listOf(
+        Keyframe(timeMs = t0, property = KeyframeProperty.Y, value = obj.y, easing = EasingType.EASE_IN_OUT),
+        Keyframe(timeMs = t0 + d / 2, property = KeyframeProperty.Y, value = obj.y - 42f * k, easing = EasingType.EASE_IN_OUT),
+        Keyframe(timeMs = t1, property = KeyframeProperty.Y, value = obj.y, easing = EasingType.EASE_IN_OUT),
       )
-      AnimationPreset.SLIDE_UP -> listOf(
-        Keyframe(timeMs = t0, property = KeyframeProperty.Y, value = obj.y + offY, easing = EasingType.EASE_OUT),
-        Keyframe(timeMs = t1, property = KeyframeProperty.Y, value = obj.y, easing = EasingType.EASE_OUT),
+
+      // --- ROTATION ---
+      AnimationPreset.ROTATE_CW -> listOf(
+        Keyframe(timeMs = t0, property = KeyframeProperty.ROTATION, value = obj.rotation, easing = EasingType.EASE_IN_OUT),
+        Keyframe(timeMs = t1, property = KeyframeProperty.ROTATION, value = obj.rotation + 360f * k, easing = EasingType.EASE_IN_OUT),
       )
-      AnimationPreset.SLIDE_DOWN -> listOf(
-        Keyframe(timeMs = t0, property = KeyframeProperty.Y, value = obj.y - offY, easing = EasingType.EASE_OUT),
-        Keyframe(timeMs = t1, property = KeyframeProperty.Y, value = obj.y, easing = EasingType.EASE_OUT),
+      AnimationPreset.ROTATE_CCW -> listOf(
+        Keyframe(timeMs = t0, property = KeyframeProperty.ROTATION, value = obj.rotation, easing = EasingType.EASE_IN_OUT),
+        Keyframe(timeMs = t1, property = KeyframeProperty.ROTATION, value = obj.rotation - 360f * k, easing = EasingType.EASE_IN_OUT),
+      )
+      AnimationPreset.CONTINUOUS_SPIN -> listOf(
+        Keyframe(timeMs = t0, property = KeyframeProperty.ROTATION, value = obj.rotation, easing = EasingType.LINEAR),
+        Keyframe(timeMs = t1, property = KeyframeProperty.ROTATION, value = obj.rotation + 360f * k, easing = EasingType.LINEAR),
+      )
+      AnimationPreset.SWING -> {
+        val deg = 24f * k
+        listOf(
+          Keyframe(timeMs = t0, property = KeyframeProperty.ROTATION, value = obj.rotation, easing = EasingType.EASE_IN_OUT),
+          Keyframe(timeMs = t0 + d / 5, property = KeyframeProperty.ROTATION, value = obj.rotation + deg, easing = EasingType.EASE_IN_OUT),
+          Keyframe(timeMs = t0 + (d * 2) / 5, property = KeyframeProperty.ROTATION, value = obj.rotation - deg, easing = EasingType.EASE_IN_OUT),
+          Keyframe(timeMs = t0 + (d * 3) / 5, property = KeyframeProperty.ROTATION, value = obj.rotation + deg * 0.6f, easing = EasingType.EASE_IN_OUT),
+          Keyframe(timeMs = t0 + (d * 4) / 5, property = KeyframeProperty.ROTATION, value = obj.rotation - deg * 0.4f, easing = EasingType.EASE_IN_OUT),
+          Keyframe(timeMs = t1, property = KeyframeProperty.ROTATION, value = obj.rotation, easing = EasingType.EASE_IN_OUT),
+        )
+      }
+
+      // --- SCALE ---
+      AnimationPreset.GROW -> {
+        val targetSx = obj.scaleX * (1f + 0.45f * k)
+        val targetSy = obj.scaleY * (1f + 0.45f * k)
+        listOf(
+          Keyframe(timeMs = t0, property = KeyframeProperty.SCALE_X, value = obj.scaleX * 0.4f, easing = EasingType.EASE_OUT),
+          Keyframe(timeMs = t1, property = KeyframeProperty.SCALE_X, value = targetSx, easing = EasingType.EASE_OUT),
+          Keyframe(timeMs = t0, property = KeyframeProperty.SCALE_Y, value = obj.scaleY * 0.4f, easing = EasingType.EASE_OUT),
+          Keyframe(timeMs = t1, property = KeyframeProperty.SCALE_Y, value = targetSy, easing = EasingType.EASE_OUT),
+        )
+      }
+      AnimationPreset.SHRINK -> {
+        val endFactor = (1f - 0.55f * k).coerceIn(0.1f, 0.85f)
+        listOf(
+          Keyframe(timeMs = t0, property = KeyframeProperty.SCALE_X, value = obj.scaleX, easing = EasingType.EASE_IN_OUT),
+          Keyframe(timeMs = t1, property = KeyframeProperty.SCALE_X, value = obj.scaleX * endFactor, easing = EasingType.EASE_IN_OUT),
+          Keyframe(timeMs = t0, property = KeyframeProperty.SCALE_Y, value = obj.scaleY, easing = EasingType.EASE_IN_OUT),
+          Keyframe(timeMs = t1, property = KeyframeProperty.SCALE_Y, value = obj.scaleY * endFactor, easing = EasingType.EASE_IN_OUT),
+        )
+      }
+      AnimationPreset.PULSE -> {
+        val peak = 1f + 0.24f * k
+        listOf(
+          Keyframe(timeMs = t0, property = KeyframeProperty.SCALE_X, value = obj.scaleX, easing = EasingType.EASE_IN_OUT),
+          Keyframe(timeMs = t0 + d / 2, property = KeyframeProperty.SCALE_X, value = obj.scaleX * peak, easing = EasingType.EASE_IN_OUT),
+          Keyframe(timeMs = t1, property = KeyframeProperty.SCALE_X, value = obj.scaleX, easing = EasingType.EASE_IN_OUT),
+          Keyframe(timeMs = t0, property = KeyframeProperty.SCALE_Y, value = obj.scaleY, easing = EasingType.EASE_IN_OUT),
+          Keyframe(timeMs = t0 + d / 2, property = KeyframeProperty.SCALE_Y, value = obj.scaleY * peak, easing = EasingType.EASE_IN_OUT),
+          Keyframe(timeMs = t1, property = KeyframeProperty.SCALE_Y, value = obj.scaleY, easing = EasingType.EASE_IN_OUT),
+        )
+      }
+      AnimationPreset.POP_IN -> listOf(
+        Keyframe(timeMs = t0, property = KeyframeProperty.SCALE_X, value = 0.05f, easing = EasingType.ELASTIC),
+        Keyframe(timeMs = t1, property = KeyframeProperty.SCALE_X, value = obj.scaleX, easing = EasingType.ELASTIC),
+        Keyframe(timeMs = t0, property = KeyframeProperty.SCALE_Y, value = 0.05f, easing = EasingType.ELASTIC),
+        Keyframe(timeMs = t1, property = KeyframeProperty.SCALE_Y, value = obj.scaleY, easing = EasingType.ELASTIC),
+        Keyframe(timeMs = t0, property = KeyframeProperty.OPACITY, value = 0f, easing = EasingType.EASE_OUT),
+        Keyframe(timeMs = t0 + d / 4, property = KeyframeProperty.OPACITY, value = obj.opacity, easing = EasingType.EASE_OUT),
+      )
+      AnimationPreset.POP_OUT -> listOf(
+        Keyframe(timeMs = t0, property = KeyframeProperty.SCALE_X, value = obj.scaleX, easing = EasingType.EASE_IN_OUT),
+        Keyframe(timeMs = t0 + d / 4, property = KeyframeProperty.SCALE_X, value = obj.scaleX * (1f + 0.18f * k), easing = EasingType.EASE_IN),
+        Keyframe(timeMs = t1, property = KeyframeProperty.SCALE_X, value = 0.04f, easing = EasingType.EASE_IN),
+        Keyframe(timeMs = t0, property = KeyframeProperty.SCALE_Y, value = obj.scaleY, easing = EasingType.EASE_IN_OUT),
+        Keyframe(timeMs = t0 + d / 4, property = KeyframeProperty.SCALE_Y, value = obj.scaleY * (1f + 0.18f * k), easing = EasingType.EASE_IN),
+        Keyframe(timeMs = t1, property = KeyframeProperty.SCALE_Y, value = 0.04f, easing = EasingType.EASE_IN),
+        Keyframe(timeMs = t0 + (d * 2) / 3, property = KeyframeProperty.OPACITY, value = obj.opacity, easing = EasingType.EASE_IN),
+        Keyframe(timeMs = t1, property = KeyframeProperty.OPACITY, value = 0f, easing = EasingType.EASE_IN),
       )
       AnimationPreset.ZOOM_IN -> listOf(
         Keyframe(timeMs = t0, property = KeyframeProperty.SCALE_X, value = 0.05f, easing = EasingType.EASE_OUT),
@@ -382,70 +566,71 @@ object MotionRecorderProcessor {
         Keyframe(timeMs = t0 + d / 2, property = KeyframeProperty.OPACITY, value = obj.opacity, easing = EasingType.EASE_IN),
         Keyframe(timeMs = t1, property = KeyframeProperty.OPACITY, value = 0f, easing = EasingType.EASE_IN),
       )
-      AnimationPreset.ROTATE -> listOf(
-        Keyframe(timeMs = t0, property = KeyframeProperty.ROTATION, value = obj.rotation, easing = EasingType.EASE_IN_OUT),
-        Keyframe(timeMs = t1, property = KeyframeProperty.ROTATION, value = obj.rotation + 360f, easing = EasingType.EASE_IN_OUT),
+
+      // --- COLOR ---
+      AnimationPreset.COLOR_TRANSITION -> listOf(
+        Keyframe(timeMs = t0, property = KeyframeProperty.FILL_COLOR, colorValue = startColor, easing = EasingType.EASE_IN_OUT),
+        Keyframe(timeMs = t1, property = KeyframeProperty.FILL_COLOR, colorValue = secondaryColor, easing = EasingType.EASE_IN_OUT),
       )
-      AnimationPreset.BOUNCE -> listOf(
-        Keyframe(timeMs = t0, property = KeyframeProperty.Y, value = obj.y - 180f, easing = EasingType.BOUNCE),
-        Keyframe(timeMs = t1, property = KeyframeProperty.Y, value = obj.y, easing = EasingType.BOUNCE),
+      AnimationPreset.FADE_BETWEEN_COLORS -> listOf(
+        Keyframe(timeMs = t0, property = KeyframeProperty.FILL_COLOR, colorValue = startColor, easing = EasingType.EASE_IN_OUT),
+        Keyframe(timeMs = t0 + d / 2, property = KeyframeProperty.FILL_COLOR, colorValue = secondaryColor, easing = EasingType.EASE_IN_OUT),
+        Keyframe(timeMs = t1, property = KeyframeProperty.FILL_COLOR, colorValue = startColor, easing = EasingType.EASE_IN_OUT),
       )
-      AnimationPreset.SHAKE -> {
-        val steps = 6
-        val kfs = mutableListOf<Keyframe>()
-        for (i in 0..steps) {
-          val t = t0 + (d * i) / steps
-          val offset = when {
-            i == 0 || i == steps -> 0f
-            i % 2 == 1 -> -26f
-            else -> 26f
-          }
-          kfs.add(Keyframe(timeMs = t, property = KeyframeProperty.X, value = obj.x + offset, easing = EasingType.LINEAR))
-        }
-        kfs
+      AnimationPreset.COLOR_CYCLING -> {
+        val alpha = (startColor ushr 24) and 0xFF
+        val c1 = hsvToArgb(alpha, 0f, 0.85f, 0.96f)
+        val c2 = hsvToArgb(alpha, 65f, 0.85f, 0.96f)
+        val c3 = hsvToArgb(alpha, 150f, 0.85f, 0.92f)
+        val c4 = hsvToArgb(alpha, 240f, 0.85f, 0.96f)
+        listOf(
+          Keyframe(timeMs = t0, property = KeyframeProperty.FILL_COLOR, colorValue = startColor, easing = EasingType.LINEAR),
+          Keyframe(timeMs = t0 + d / 4, property = KeyframeProperty.FILL_COLOR, colorValue = c1, easing = EasingType.LINEAR),
+          Keyframe(timeMs = t0 + (d * 2) / 4, property = KeyframeProperty.FILL_COLOR, colorValue = c2, easing = EasingType.LINEAR),
+          Keyframe(timeMs = t0 + (d * 3) / 4, property = KeyframeProperty.FILL_COLOR, colorValue = c3, easing = EasingType.LINEAR),
+          Keyframe(timeMs = t1, property = KeyframeProperty.FILL_COLOR, colorValue = c4, easing = EasingType.LINEAR),
+        )
       }
-      AnimationPreset.PULSE -> listOf(
-        Keyframe(timeMs = t0, property = KeyframeProperty.SCALE_X, value = obj.scaleX, easing = EasingType.EASE_IN_OUT),
-        Keyframe(timeMs = t0 + d / 2, property = KeyframeProperty.SCALE_X, value = obj.scaleX * 1.24f, easing = EasingType.EASE_IN_OUT),
-        Keyframe(timeMs = t1, property = KeyframeProperty.SCALE_X, value = obj.scaleX, easing = EasingType.EASE_IN_OUT),
-        Keyframe(timeMs = t0, property = KeyframeProperty.SCALE_Y, value = obj.scaleY, easing = EasingType.EASE_IN_OUT),
-        Keyframe(timeMs = t0 + d / 2, property = KeyframeProperty.SCALE_Y, value = obj.scaleY * 1.24f, easing = EasingType.EASE_IN_OUT),
-        Keyframe(timeMs = t1, property = KeyframeProperty.SCALE_Y, value = obj.scaleY, easing = EasingType.EASE_IN_OUT),
+      AnimationPreset.FLASH_HIGHLIGHT -> listOf(
+        Keyframe(timeMs = t0, property = KeyframeProperty.FILL_COLOR, colorValue = startColor, easing = EasingType.LINEAR),
+        Keyframe(timeMs = t0 + d / 4, property = KeyframeProperty.FILL_COLOR, colorValue = secondaryColor, easing = EasingType.LINEAR),
+        Keyframe(timeMs = t0 + d / 2, property = KeyframeProperty.FILL_COLOR, colorValue = startColor, easing = EasingType.LINEAR),
+        Keyframe(timeMs = t0 + (d * 3) / 4, property = KeyframeProperty.FILL_COLOR, colorValue = secondaryColor, easing = EasingType.LINEAR),
+        Keyframe(timeMs = t1, property = KeyframeProperty.FILL_COLOR, colorValue = startColor, easing = EasingType.LINEAR),
       )
-      AnimationPreset.FLOATING -> listOf(
-        Keyframe(timeMs = t0, property = KeyframeProperty.Y, value = obj.y, easing = EasingType.EASE_IN_OUT),
-        Keyframe(timeMs = t0 + d / 2, property = KeyframeProperty.Y, value = obj.y - 42f, easing = EasingType.EASE_IN_OUT),
-        Keyframe(timeMs = t1, property = KeyframeProperty.Y, value = obj.y, easing = EasingType.EASE_IN_OUT),
-      )
-      AnimationPreset.POP_IN -> listOf(
-        Keyframe(timeMs = t0, property = KeyframeProperty.SCALE_X, value = 0.05f, easing = EasingType.ELASTIC),
-        Keyframe(timeMs = t1, property = KeyframeProperty.SCALE_X, value = obj.scaleX, easing = EasingType.ELASTIC),
-        Keyframe(timeMs = t0, property = KeyframeProperty.SCALE_Y, value = 0.05f, easing = EasingType.ELASTIC),
-        Keyframe(timeMs = t1, property = KeyframeProperty.SCALE_Y, value = obj.scaleY, easing = EasingType.ELASTIC),
+      AnimationPreset.FADE_IN -> listOf(
         Keyframe(timeMs = t0, property = KeyframeProperty.OPACITY, value = 0f, easing = EasingType.EASE_OUT),
-        Keyframe(timeMs = t0 + d / 4, property = KeyframeProperty.OPACITY, value = obj.opacity, easing = EasingType.EASE_OUT),
+        Keyframe(timeMs = t1, property = KeyframeProperty.OPACITY, value = obj.opacity, easing = EasingType.EASE_OUT),
       )
-      AnimationPreset.POP_OUT -> listOf(
-        Keyframe(timeMs = t0, property = KeyframeProperty.SCALE_X, value = obj.scaleX, easing = EasingType.EASE_IN_OUT),
-        Keyframe(timeMs = t0 + d / 4, property = KeyframeProperty.SCALE_X, value = obj.scaleX * 1.18f, easing = EasingType.EASE_IN),
-        Keyframe(timeMs = t1, property = KeyframeProperty.SCALE_X, value = 0.04f, easing = EasingType.EASE_IN),
-        Keyframe(timeMs = t0, property = KeyframeProperty.SCALE_Y, value = obj.scaleY, easing = EasingType.EASE_IN_OUT),
-        Keyframe(timeMs = t0 + d / 4, property = KeyframeProperty.SCALE_Y, value = obj.scaleY * 1.18f, easing = EasingType.EASE_IN),
-        Keyframe(timeMs = t1, property = KeyframeProperty.SCALE_Y, value = 0.04f, easing = EasingType.EASE_IN),
-        Keyframe(timeMs = t0 + (d * 2) / 3, property = KeyframeProperty.OPACITY, value = obj.opacity, easing = EasingType.EASE_IN),
+      AnimationPreset.FADE_OUT -> listOf(
+        Keyframe(timeMs = t0, property = KeyframeProperty.OPACITY, value = obj.opacity, easing = EasingType.EASE_IN),
         Keyframe(timeMs = t1, property = KeyframeProperty.OPACITY, value = 0f, easing = EasingType.EASE_IN),
       )
     }
   }
 
-  /**
-   * Captures a recorded (or animated) object's motion track as a reusable relative preset
-   * preserving curved paths, rotation deltas, scaling ratios, and opacity changes.
-   */
+  private fun hsvToArgb(alpha: Int, hueDeg: Float, saturation: Float, value: Float): Int {
+    val c = value * saturation
+    val x = c * (1f - abs((hueDeg / 60f) % 2f - 1f))
+    val m = value - c
+    val (r1, g1, b1) = when {
+      hueDeg < 60f -> Triple(c, x, 0f)
+      hueDeg < 120f -> Triple(x, c, 0f)
+      hueDeg < 180f -> Triple(0f, c, x)
+      hueDeg < 240f -> Triple(0f, x, c)
+      hueDeg < 300f -> Triple(x, 0f, c)
+      else -> Triple(c, 0f, x)
+    }
+    val r = ((r1 + m) * 255f).roundToInt().coerceIn(0, 255)
+    val g = ((g1 + m) * 255f).roundToInt().coerceIn(0, 255)
+    val b = ((b1 + m) * 255f).roundToInt().coerceIn(0, 255)
+    return ((alpha and 0xFF) shl 24) or (r shl 16) or (g shl 8) or b
+  }
+
   fun extractCustomPreset(
     name: String,
     sourceObj: SceneObject,
-  ): com.example.model.CustomMotionPreset? {
+  ): CustomMotionPreset? {
     val recordedOnly = sourceObj.track.keyframes.filter { it.isRecorded }
     val sourceKfs = if (recordedOnly.size >= 2) recordedOnly else sourceObj.track.keyframes
     if (sourceKfs.isEmpty()) return null
@@ -458,69 +643,74 @@ object MotionRecorderProcessor {
     val relKfs = sourceKfs.mapNotNull { kf ->
       val offset = (kf.timeMs - minT).coerceAtLeast(0L)
       when (kf.property) {
-        KeyframeProperty.X -> com.example.model.RelativeKeyframe(
+        KeyframeProperty.X -> RelativeKeyframe(
           offsetMs = offset,
           property = KeyframeProperty.X,
           deltaValue = kf.value - anchor.x,
           easing = kf.easing,
           isRecorded = true,
         )
-        KeyframeProperty.Y -> com.example.model.RelativeKeyframe(
+        KeyframeProperty.Y -> RelativeKeyframe(
           offsetMs = offset,
           property = KeyframeProperty.Y,
           deltaValue = kf.value - anchor.y,
           easing = kf.easing,
           isRecorded = true,
         )
-        KeyframeProperty.ROTATION -> com.example.model.RelativeKeyframe(
+        KeyframeProperty.ROTATION -> RelativeKeyframe(
           offsetMs = offset,
           property = KeyframeProperty.ROTATION,
           deltaValue = kf.value - anchor.rotation,
           easing = kf.easing,
           isRecorded = true,
         )
-        KeyframeProperty.WIDTH -> com.example.model.RelativeKeyframe(
+        KeyframeProperty.WIDTH -> RelativeKeyframe(
           offsetMs = offset,
           property = KeyframeProperty.WIDTH,
           factorValue = kf.value / max(1f, anchor.width),
           easing = kf.easing,
           isRecorded = true,
         )
-        KeyframeProperty.HEIGHT -> com.example.model.RelativeKeyframe(
+        KeyframeProperty.HEIGHT -> RelativeKeyframe(
           offsetMs = offset,
           property = KeyframeProperty.HEIGHT,
           factorValue = kf.value / max(1f, anchor.height),
           easing = kf.easing,
           isRecorded = true,
         )
-        KeyframeProperty.SCALE_X -> com.example.model.RelativeKeyframe(
+        KeyframeProperty.SCALE_X -> RelativeKeyframe(
           offsetMs = offset,
           property = KeyframeProperty.SCALE_X,
           factorValue = kf.value / max(0.05f, anchor.scaleX),
           easing = kf.easing,
           isRecorded = true,
         )
-        KeyframeProperty.SCALE_Y -> com.example.model.RelativeKeyframe(
+        KeyframeProperty.SCALE_Y -> RelativeKeyframe(
           offsetMs = offset,
           property = KeyframeProperty.SCALE_Y,
           factorValue = kf.value / max(0.05f, anchor.scaleY),
           easing = kf.easing,
           isRecorded = true,
         )
-        KeyframeProperty.OPACITY -> com.example.model.RelativeKeyframe(
+        KeyframeProperty.OPACITY -> RelativeKeyframe(
           offsetMs = offset,
           property = KeyframeProperty.OPACITY,
           factorValue = kf.value / max(0.05f, anchor.opacity),
           easing = kf.easing,
           isRecorded = true,
         )
-        KeyframeProperty.FILL_COLOR, KeyframeProperty.STROKE_COLOR -> null
+        KeyframeProperty.FILL_COLOR, KeyframeProperty.STROKE_COLOR -> RelativeKeyframe(
+          offsetMs = offset,
+          property = kf.property,
+          colorValue = kf.colorValue,
+          easing = kf.easing,
+          isRecorded = true,
+        )
       }
     }.sortedBy { it.offsetMs }
 
     if (relKfs.isEmpty()) return null
 
-    // Sample 24 normalized points along the motion path for crisp miniature UI preview
     val sampleCount = 24
     val rawPts = (0..sampleCount).map { idx ->
       val t = minT + (dur * idx) / sampleCount
@@ -535,13 +725,13 @@ object MotionRecorderProcessor {
     val cx = (minX + maxX) / 2f
     val cy = (minY + maxY) / 2f
     val preview = rawPts.map { (px, py) ->
-      com.example.model.NormalizedPoint(
+      NormalizedPoint(
         x = (0.5f + ((px - cx) / span) * 0.72f).coerceIn(0.08f, 0.92f),
         y = (0.5f + ((py - cy) / span) * 0.72f).coerceIn(0.08f, 0.92f),
       )
     }
 
-    return com.example.model.CustomMotionPreset(
+    return CustomMotionPreset(
       name = name.trim().ifBlank { "Recorded Motion" },
       durationMs = dur,
       relativeKeyframes = relKfs,
@@ -549,13 +739,9 @@ object MotionRecorderProcessor {
     )
   }
 
-  /**
-   * Applies a saved custom motion preset onto any target object relative to the target's base
-   * position/transform, supporting custom duration and playback speed overrides.
-   */
   fun applyCustomPresetToObject(
     targetObj: SceneObject,
-    preset: com.example.model.CustomMotionPreset,
+    preset: CustomMotionPreset,
     startTimeMs: Long,
     targetDurationMs: Long = preset.durationMs,
     speedMultiplier: Float = 1f,
@@ -576,24 +762,34 @@ object MotionRecorderProcessor {
 
     val kfs = preset.relativeKeyframes.map { rel ->
       val t = cleanStart + (rel.offsetMs * timeRatio).toLong()
-      val valOut = when (rel.property) {
-        KeyframeProperty.X -> baseX + rel.deltaValue
-        KeyframeProperty.Y -> baseY + rel.deltaValue
-        KeyframeProperty.ROTATION -> baseRot + rel.deltaValue
-        KeyframeProperty.WIDTH -> (baseW * rel.factorValue).coerceAtLeast(16f)
-        KeyframeProperty.HEIGHT -> (baseH * rel.factorValue).coerceAtLeast(16f)
-        KeyframeProperty.SCALE_X -> (baseSx * rel.factorValue).coerceIn(0.05f, 8f)
-        KeyframeProperty.SCALE_Y -> (baseSy * rel.factorValue).coerceIn(0.05f, 8f)
-        KeyframeProperty.OPACITY -> (baseOp * rel.factorValue).coerceIn(0f, 1f)
-        else -> 0f
+      if (rel.property.isColor) {
+        Keyframe(
+          timeMs = t,
+          property = rel.property,
+          colorValue = rel.colorValue,
+          easing = rel.easing,
+          isRecorded = rel.isRecorded,
+        )
+      } else {
+        val valOut = when (rel.property) {
+          KeyframeProperty.X -> baseX + rel.deltaValue
+          KeyframeProperty.Y -> baseY + rel.deltaValue
+          KeyframeProperty.ROTATION -> baseRot + rel.deltaValue
+          KeyframeProperty.WIDTH -> (baseW * rel.factorValue).coerceAtLeast(16f)
+          KeyframeProperty.HEIGHT -> (baseH * rel.factorValue).coerceAtLeast(16f)
+          KeyframeProperty.SCALE_X -> (baseSx * rel.factorValue).coerceIn(0.05f, 8f)
+          KeyframeProperty.SCALE_Y -> (baseSy * rel.factorValue).coerceIn(0.05f, 8f)
+          KeyframeProperty.OPACITY -> (baseOp * rel.factorValue).coerceIn(0f, 1f)
+          KeyframeProperty.FILL_COLOR, KeyframeProperty.STROKE_COLOR -> 0f
+        }
+        Keyframe(
+          timeMs = t,
+          property = rel.property,
+          value = valOut,
+          easing = rel.easing,
+          isRecorded = rel.isRecorded,
+        )
       }
-      Keyframe(
-        timeMs = t,
-        property = rel.property,
-        value = valOut,
-        easing = rel.easing,
-        isRecorded = rel.isRecorded,
-      )
     }.sortedBy { it.timeMs }
 
     return targetObj.track.copy(

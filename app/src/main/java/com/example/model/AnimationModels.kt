@@ -1,5 +1,6 @@
 package com.example.model
 
+import com.example.i18n.PresetCategory
 import com.squareup.moshi.JsonClass
 import java.util.UUID
 
@@ -198,24 +199,37 @@ enum class LoopMode(val label: String) {
   PING_PONG("Ping-Pong"),
 }
 
-enum class AnimationPreset(val label: String, val category: String) {
-  FADE_IN("Fade In", "Entrance"),
-  FADE_OUT("Fade Out", "Exit"),
-  MOVE_IN("Move In", "Entrance"),
-  MOVE_OUT("Move Out", "Exit"),
-  SLIDE_LEFT("Slide Left", "Slide"),
-  SLIDE_RIGHT("Slide Right", "Slide"),
-  SLIDE_UP("Slide Up", "Slide"),
-  SLIDE_DOWN("Slide Down", "Slide"),
-  ZOOM_IN("Zoom In", "Zoom"),
-  ZOOM_OUT("Zoom Out", "Zoom"),
-  ROTATE("Rotate", "Spin"),
-  BOUNCE("Bounce", "Emphasis"),
-  SHAKE("Shake", "Emphasis"),
-  PULSE("Pulse", "Emphasis"),
-  FLOATING("Floating", "Motion"),
-  POP_IN("Pop In", "Entrance"),
-  POP_OUT("Pop Out", "Exit"),
+enum class AnimationPreset(val label: String, val category: PresetCategory) {
+  // Position animations
+  MOVE_LEFT("Move Left", PresetCategory.POSITION),
+  MOVE_RIGHT("Move Right", PresetCategory.POSITION),
+  MOVE_UP("Move Up", PresetCategory.POSITION),
+  MOVE_DOWN("Move Down", PresetCategory.POSITION),
+  MOVE_IN("Move In", PresetCategory.POSITION),
+  MOVE_OUT("Move Out", PresetCategory.POSITION),
+  BOUNCE("Bounce", PresetCategory.POSITION),
+  SHAKE("Shake", PresetCategory.POSITION),
+  FLOATING("Floating", PresetCategory.POSITION),
+  // Rotation animations
+  ROTATE_CW("Rotate CW", PresetCategory.ROTATION),
+  ROTATE_CCW("Rotate CCW", PresetCategory.ROTATION),
+  CONTINUOUS_SPIN("Continuous Spin", PresetCategory.ROTATION),
+  SWING("Swing", PresetCategory.ROTATION),
+  // Scale animations
+  GROW("Grow", PresetCategory.SCALE),
+  SHRINK("Shrink", PresetCategory.SCALE),
+  PULSE("Pulse", PresetCategory.SCALE),
+  POP_IN("Pop In", PresetCategory.SCALE),
+  POP_OUT("Pop Out", PresetCategory.SCALE),
+  ZOOM_IN("Zoom In", PresetCategory.SCALE),
+  ZOOM_OUT("Zoom Out", PresetCategory.SCALE),
+  // Color animations
+  COLOR_TRANSITION("Color Transition", PresetCategory.COLOR),
+  FADE_BETWEEN_COLORS("Fade Colors", PresetCategory.COLOR),
+  COLOR_CYCLING("Color Cycling", PresetCategory.COLOR),
+  FLASH_HIGHLIGHT("Flash Highlight", PresetCategory.COLOR),
+  FADE_IN("Fade In", PresetCategory.COLOR),
+  FADE_OUT("Fade Out", PresetCategory.COLOR),
 }
 
 @JsonClass(generateAdapter = true)
@@ -246,6 +260,7 @@ data class RelativeKeyframe(
   val property: KeyframeProperty,
   val deltaValue: Float = 0f,
   val factorValue: Float = 1f,
+  val colorValue: Int? = null,
   val easing: EasingType = EasingType.SMOOTH,
   val isRecorded: Boolean = true,
 )

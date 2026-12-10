@@ -28,10 +28,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Warning
@@ -67,14 +69,19 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.engine.ExportResult
 import com.example.engine.GifExportConfig
 import com.example.engine.MediaExporter
+import com.example.engine.Mp4CompatibilitySpec
 import com.example.engine.Mp4ExportConfig
 import com.example.engine.StickerRenderer
+import com.example.i18n.AppLanguage
+import com.example.i18n.LocalAppStrings
 import com.example.model.AspectPreset
 import com.example.model.CustomSticker
 import com.example.model.ProjectSummary
@@ -100,6 +107,7 @@ fun ProjectHubDialog(
   onDeleteProject: (String) -> Unit,
   onCreateProject: (name: String, preset: AspectPreset, w: Int, h: Int, durMs: Long, fps: Int, starter: Boolean) -> Unit,
 ) {
+  val strings = LocalAppStrings.current
   var selectedTab by remember { mutableIntStateOf(0) }
   var newName by remember { mutableStateOf("My Animation") }
   var newPreset by remember { mutableStateOf(AspectPreset.LANDSCAPE_16_9) }
@@ -111,7 +119,7 @@ fun ProjectHubDialog(
 
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("Projects Hub", style = MaterialTheme.typography.titleLarge) },
+    title = { Text(strings.projectsHubTitle, style = MaterialTheme.typography.titleLarge) },
     text = {
       Column(
         modifier = Modifier
@@ -120,13 +128,21 @@ fun ProjectHubDialog(
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
         TabRow(selectedTabIndex = selectedTab) {
-          Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Recent Projects (${recentProjects.size})") })
-          Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Create New Project") })
+          Tab(
+            selected = selectedTab == 0,
+            onClick = { selectedTab = 0 },
+            text = { Text("${strings.recentProjectsTab} (${recentProjects.size})") },
+          )
+          Tab(
+            selected = selectedTab == 1,
+            onClick = { selectedTab = 1 },
+            text = { Text(strings.createNewProjectTab) },
+          )
         }
 
         if (selectedTab == 0) {
           if (recentProjects.isEmpty()) {
-            Text("No saved projects yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(strings.noSavedProjects, color = MaterialTheme.colorScheme.onSurfaceVariant)
           } else {
             LazyVerticalGrid(
               columns = GridCells.Fixed(2),
@@ -186,10 +202,10 @@ fun ProjectHubDialog(
                       )
                       Row {
                         IconButton(onClick = { onDuplicateProject(item.id) }, modifier = Modifier.size(28.dp)) {
-                          Icon(Icons.Default.ContentCopy, "Duplicate", modifier = Modifier.size(15.dp))
+                          Icon(Icons.Default.ContentCopy, strings.duplicate, modifier = Modifier.size(15.dp))
                         }
                         IconButton(onClick = { onDeleteProject(item.id) }, modifier = Modifier.size(28.dp)) {
-                          Icon(Icons.Default.Delete, "Delete", modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.error)
+                          Icon(Icons.Default.Delete, strings.delete, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.error)
                         }
                       }
                     }
@@ -208,11 +224,11 @@ fun ProjectHubDialog(
             OutlinedTextField(
               value = newName,
               onValueChange = { newName = it },
-              label = { Text("Project Name") },
+              label = { Text(strings.projectNameLabel) },
               singleLine = true,
               modifier = Modifier.fillMaxWidth(),
             )
-            Text("Aspect Ratio Preset", style = MaterialTheme.typography.labelSmall)
+            Text(strings.aspectPresetLabel, style = MaterialTheme.typography.labelSmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
               AspectPreset.entries.forEach { p ->
                 FilterChip(
@@ -224,7 +240,7 @@ fun ProjectHubDialog(
                       heightText = p.defaultHeight.toString()
                     }
                   },
-                  label = { Text(p.label, style = MaterialTheme.typography.labelSmall) },
+                  label = { Text(strings.aspectLabels[p] ?: p.label, style = MaterialTheme.typography.labelSmall) },
                 )
               }
             }
@@ -232,34 +248,34 @@ fun ProjectHubDialog(
               OutlinedTextField(
                 value = widthText,
                 onValueChange = { widthText = it.filter(Char::isDigit).take(4); newPreset = AspectPreset.CUSTOM },
-                label = { Text("Width (px)") },
+                label = { Text(strings.widthPx) },
                 singleLine = true,
                 modifier = Modifier.weight(1f),
               )
               OutlinedTextField(
                 value = heightText,
                 onValueChange = { heightText = it.filter(Char::isDigit).take(4); newPreset = AspectPreset.CUSTOM },
-                label = { Text("Height (px)") },
+                label = { Text(strings.heightPx) },
                 singleLine = true,
                 modifier = Modifier.weight(1f),
               )
               OutlinedTextField(
                 value = durationSec,
                 onValueChange = { durationSec = it.filter(Char::isDigit).take(3) },
-                label = { Text("Sec") },
+                label = { Text(strings.secShort) },
                 singleLine = true,
                 modifier = Modifier.width(80.dp),
               )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-              Text("FPS:", style = MaterialTheme.typography.labelSmall)
+              Text("${strings.frameRateLabel}:", style = MaterialTheme.typography.labelSmall)
               listOf(24, 30, 60).forEach { f ->
                 FilterChip(selected = fps == f, onClick = { fps = f }, label = { Text("$f") })
               }
             }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { useStarter = !useStarter }) {
               Checkbox(checked = useStarter, onCheckedChange = { useStarter = it })
-              Text("Include animated starter scene objects", style = MaterialTheme.typography.bodySmall)
+              Text(strings.includeStarterObjects, style = MaterialTheme.typography.bodySmall)
             }
           }
         }
@@ -276,15 +292,15 @@ fun ProjectHubDialog(
         }) {
           Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp))
           Spacer(Modifier.width(4.dp))
-          Text("Create Project")
+          Text(strings.createProjectBtn)
         }
       } else {
-        TextButton(onClick = onDismiss) { Text("Close") }
+        TextButton(onClick = onDismiss) { Text(strings.close) }
       }
     },
     dismissButton = {
       if (selectedTab == 1) {
-        TextButton(onClick = onDismiss) { Text("Cancel") }
+        TextButton(onClick = onDismiss) { Text(strings.cancel) }
       }
     },
   )
@@ -298,6 +314,7 @@ fun ProjectNameDialog(
   onDismiss: () -> Unit,
   onConfirm: (String) -> Unit,
 ) {
+  val strings = LocalAppStrings.current
   var name by remember(initialName) { mutableStateOf(initialName) }
   AlertDialog(
     onDismissRequest = onDismiss,
@@ -306,7 +323,7 @@ fun ProjectNameDialog(
       OutlinedTextField(
         value = name,
         onValueChange = { name = it },
-        label = { Text("Project Name") },
+        label = { Text(strings.projectNameLabel) },
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
       )
@@ -315,7 +332,7 @@ fun ProjectNameDialog(
       Button(onClick = { onConfirm(name); onDismiss() }) { Text(confirmLabel) }
     },
     dismissButton = {
-      TextButton(onClick = onDismiss) { Text("Cancel") }
+      TextButton(onClick = onDismiss) { Text(strings.cancel) }
     },
   )
 }
@@ -326,25 +343,26 @@ fun TextEditorDialog(
   onDismiss: () -> Unit,
   onConfirm: (String) -> Unit,
 ) {
+  val strings = LocalAppStrings.current
   var value by remember(initialText) { mutableStateOf(initialText) }
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("Edit Text Content") },
+    title = { Text(strings.editTextTitle) },
     text = {
       OutlinedTextField(
         value = value,
         onValueChange = { value = it },
-        label = { Text("Text") },
+        label = { Text(strings.textContentLabel) },
         minLines = 3,
         maxLines = 6,
         modifier = Modifier.fillMaxWidth(),
       )
     },
     confirmButton = {
-      Button(onClick = { onConfirm(value); onDismiss() }) { Text("Apply") }
+      Button(onClick = { onConfirm(value); onDismiss() }) { Text(strings.apply) }
     },
     dismissButton = {
-      TextButton(onClick = onDismiss) { Text("Cancel") }
+      TextButton(onClick = onDismiss) { Text(strings.cancel) }
     },
   )
 }
@@ -354,9 +372,10 @@ fun ShapePickerDialog(
   onDismiss: () -> Unit,
   onSelectShape: (ShapeKind) -> Unit,
 ) {
+  val strings = LocalAppStrings.current
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("Add Shape") },
+    title = { Text(strings.addShapeTitle) },
     text = {
       LazyVerticalGrid(
         columns = GridCells.Fixed(4),
@@ -401,13 +420,18 @@ fun ShapePickerDialog(
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.primary,
               )
-              Text(kind.label, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+              Text(
+                strings.shapeLabels[kind] ?: kind.label,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
             }
           }
         }
       }
     },
-    confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+    confirmButton = { TextButton(onClick = onDismiss) { Text(strings.close) } },
   )
 }
 
@@ -422,21 +446,30 @@ fun StickerPickerDialog(
   onRenameCustomSticker: (String, String) -> Unit,
   onDeleteCustomSticker: (String) -> Unit,
 ) {
+  val strings = LocalAppStrings.current
   val previewPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
   var selectedTab by remember { mutableIntStateOf(0) }
   var renameTarget by remember { mutableStateOf<CustomSticker?>(null) }
 
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("Sticker & Visual Asset Library") },
+    title = { Text(strings.stickerLibraryTitle) },
     text = {
       Column(
         modifier = Modifier.width(520.dp).heightIn(max = 440.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         TabRow(selectedTabIndex = selectedTab) {
-          Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Built-in (${StickerKind.entries.size})") })
-          Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("My Stickers (${customStickers.size})") })
+          Tab(
+            selected = selectedTab == 0,
+            onClick = { selectedTab = 0 },
+            text = { Text("${strings.builtInTab} (${StickerKind.entries.size})") },
+          )
+          Tab(
+            selected = selectedTab == 1,
+            onClick = { selectedTab = 1 },
+            text = { Text("${strings.myStickersTab} (${customStickers.size})") },
+          )
         }
 
         if (selectedTab == 0) {
@@ -478,7 +511,12 @@ fun StickerPickerDialog(
                       nc.restore()
                     }
                   }
-                  Text(kind.label, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                  Text(
+                    strings.stickerLabels[kind] ?: kind.label,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
                 }
               }
             }
@@ -490,7 +528,7 @@ fun StickerPickerDialog(
           ) {
             Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(17.dp))
             Spacer(Modifier.width(6.dp))
-            Text("Import Transparent PNG / WebP Sticker", style = MaterialTheme.typography.labelMedium)
+            Text(strings.importCustomStickerBtn, style = MaterialTheme.typography.labelMedium)
           }
 
           if (customStickers.isEmpty()) {
@@ -504,7 +542,7 @@ fun StickerPickerDialog(
               contentAlignment = Alignment.Center,
             ) {
               Text(
-                "No custom stickers yet. Import transparent PNG or WebP images to build a reusable personal sticker library across all projects.",
+                strings.noCustomStickersHint,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
@@ -547,7 +585,6 @@ fun StickerPickerDialog(
                         .clip(RoundedCornerShape(8.dp)),
                       contentAlignment = Alignment.Center,
                     ) {
-                      // Checkerboard background to verify PNG/WebP transparency
                       Canvas(modifier = Modifier.matchParentSize()) {
                         val step = 10.dp.toPx()
                         val cols = (size.width / step).toInt() + 1
@@ -584,10 +621,10 @@ fun StickerPickerDialog(
                         modifier = Modifier.weight(1f),
                       )
                       IconButton(onClick = { renameTarget = sticker }, modifier = Modifier.size(24.dp)) {
-                        Icon(Icons.Default.Edit, contentDescription = "Rename", modifier = Modifier.size(14.dp))
+                        Icon(Icons.Default.Edit, contentDescription = strings.rename, modifier = Modifier.size(14.dp))
                       }
                       IconButton(onClick = { onDeleteCustomSticker(sticker.id) }, modifier = Modifier.size(24.dp)) {
-                        Icon(Icons.Default.Delete, contentDescription = "Delete", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.error)
+                        Icon(Icons.Default.Delete, contentDescription = strings.delete, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.error)
                       }
                     }
                   }
@@ -598,19 +635,19 @@ fun StickerPickerDialog(
         }
       }
     },
-    confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+    confirmButton = { TextButton(onClick = onDismiss) { Text(strings.close) } },
   )
 
   renameTarget?.let { target ->
     var draft by remember(target.id) { mutableStateOf(target.name) }
     AlertDialog(
       onDismissRequest = { renameTarget = null },
-      title = { Text("Rename Sticker") },
+      title = { Text(strings.renameStickerTitle) },
       text = {
         OutlinedTextField(
           value = draft,
           onValueChange = { draft = it },
-          label = { Text("Sticker Name") },
+          label = { Text(strings.stickerNameLabel) },
           singleLine = true,
           modifier = Modifier.fillMaxWidth(),
         )
@@ -619,10 +656,10 @@ fun StickerPickerDialog(
         Button(onClick = {
           onRenameCustomSticker(target.id, draft)
           renameTarget = null
-        }) { Text("Save") }
+        }) { Text(strings.save) }
       },
       dismissButton = {
-        TextButton(onClick = { renameTarget = null }) { Text("Cancel") }
+        TextButton(onClick = { renameTarget = null }) { Text(strings.cancel) }
       },
     )
   }
@@ -639,9 +676,11 @@ fun ExportMp4Dialog(
   onShareUri: (android.net.Uri, String) -> Unit,
   onDismiss: () -> Unit,
 ) {
+  val strings = LocalAppStrings.current
   val aspect = project.canvasWidth.toFloat() / project.canvasHeight.toFloat()
   var resPreset by remember { mutableIntStateOf(720) } // 480, 720, 1080, 0 (native)
   var fps by remember { mutableIntStateOf(project.fps.coerceIn(24, 60)) }
+  var compatibilityMode by remember { mutableStateOf(true) }
   var range by remember(project.durationMs) { mutableStateOf(0f..project.durationMs.toFloat()) }
 
   val targetH = when (resPreset) {
@@ -652,14 +691,20 @@ fun ExportMp4Dialog(
   }
   val targetW = ((targetH * aspect).roundToInt()).let { if (it % 2 == 0) it else it + 1 }.coerceIn(128, 1920)
   val evenH = if (targetH % 2 == 0) targetH else targetH + 1
+  val effective = Mp4CompatibilitySpec.computeEffectiveParams(targetW, evenH, fps, 4_000_000, compatibilityMode)
   val durMs = (range.endInclusive - range.start).roundToLong().coerceAtLeast(200L)
-  val warning = exporter.estimateResourceWarning(targetW, evenH, fps, durMs, isGif = false)
+  val warning = exporter.estimateResourceWarning(effective.width, effective.height, effective.fps, durMs, isGif = false)
 
   AlertDialog(
     onDismissRequest = { if (!exportState.isExporting) onDismiss() },
-    title = { Text("Export MP4 Video") },
+    title = { Text(strings.exportMp4Title) },
     text = {
-      Column(modifier = Modifier.width(460.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      Column(
+        modifier = Modifier
+          .width(460.dp)
+          .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
         if (exportState.result != null) {
           ExportSuccessCard(
             result = exportState.result,
@@ -671,21 +716,51 @@ fun ExportMp4Dialog(
           LinearProgressIndicator(progress = { exportState.progress }, modifier = Modifier.fillMaxWidth())
           Text("${(exportState.progress * 100).roundToInt()}%", style = MaterialTheme.typography.labelSmall)
         } else {
-          Text("Resolution (${targetW} × ${evenH})", style = MaterialTheme.typography.labelSmall)
+          Text(
+            "${strings.resolutionLabel} (${effective.width} × ${effective.height} @ ${effective.fps} fps)",
+            style = MaterialTheme.typography.labelSmall,
+          )
           FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf(480 to "480p", 720 to "720p HD", 1080 to "1080p FHD", 0 to "Native").forEach { (valP, label) ->
               FilterChip(selected = resPreset == valP, onClick = { resPreset = valP }, label = { Text(label) })
             }
           }
 
-          Text("Frame Rate", style = MaterialTheme.typography.labelSmall)
+          Text(strings.frameRateLabel, style = MaterialTheme.typography.labelSmall)
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(24, 30, 60).forEach { f ->
               FilterChip(selected = fps == f, onClick = { fps = f }, label = { Text("$f fps") })
             }
           }
 
-          Text("Range: ${formatTimeMs(range.start.toLong())} – ${formatTimeMs(range.endInclusive.toLong())}", style = MaterialTheme.typography.labelSmall)
+          Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                Text(strings.compatibilityModeLabel, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                Text(strings.compatibilityModeSub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              }
+              Switch(
+                checked = compatibilityMode,
+                onCheckedChange = { compatibilityMode = it },
+                modifier = Modifier.testTag("mp4_compat_switch"),
+              )
+            }
+          }
+
+          Text(
+            "${strings.rangeLabel}: ${formatTimeMs(range.start.toLong())} – ${formatTimeMs(range.endInclusive.toLong())}",
+            style = MaterialTheme.typography.labelSmall,
+          )
           RangeSlider(
             value = range,
             onValueChange = { if (it.endInclusive - it.start >= 200f) range = it },
@@ -701,24 +776,28 @@ fun ExportMp4Dialog(
     },
     confirmButton = {
       when {
-        exportState.result != null -> Button(onClick = onDismiss) { Text("Done") }
-        exportState.isExporting -> TextButton(onClick = onCancelExport) { Text("Cancel Export") }
-        else -> Button(onClick = {
-          onStartExport(
-            Mp4ExportConfig(
-              width = targetW,
-              height = evenH,
-              fps = fps,
-              startMs = range.start.roundToLong(),
-              endMs = range.endInclusive.roundToLong(),
+        exportState.result != null -> Button(onClick = onDismiss) { Text(strings.done) }
+        exportState.isExporting -> TextButton(onClick = onCancelExport) { Text(strings.cancelExportBtn) }
+        else -> Button(
+          onClick = {
+            onStartExport(
+              Mp4ExportConfig(
+                width = targetW,
+                height = evenH,
+                fps = fps,
+                startMs = range.start.roundToLong(),
+                endMs = range.endInclusive.roundToLong(),
+                compatibilityMode = compatibilityMode,
+              )
             )
-          )
-        }) { Text("Export MP4") }
+          },
+          modifier = Modifier.testTag("export_mp4_confirm_button"),
+        ) { Text(strings.exportMp4Btn) }
       }
     },
     dismissButton = {
       if (!exportState.isExporting && exportState.result == null) {
-        TextButton(onClick = onDismiss) { Text("Close") }
+        TextButton(onClick = onDismiss) { Text(strings.close) }
       }
     },
   )
@@ -735,6 +814,7 @@ fun ExportGifDialog(
   onShareUri: (android.net.Uri, String) -> Unit,
   onDismiss: () -> Unit,
 ) {
+  val strings = LocalAppStrings.current
   val aspect = project.canvasWidth.toFloat() / project.canvasHeight.toFloat()
   var maxEdge by remember { mutableIntStateOf(480) }
   var fps by remember { mutableIntStateOf(12) }
@@ -750,9 +830,14 @@ fun ExportGifDialog(
 
   AlertDialog(
     onDismissRequest = { if (!exportState.isExporting) onDismiss() },
-    title = { Text("Export Animated GIF") },
+    title = { Text(strings.exportGifTitle) },
     text = {
-      Column(modifier = Modifier.width(460.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      Column(
+        modifier = Modifier
+          .width(460.dp)
+          .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
         if (exportState.result != null) {
           ExportSuccessCard(
             result = exportState.result,
@@ -764,39 +849,42 @@ fun ExportGifDialog(
           LinearProgressIndicator(progress = { exportState.progress }, modifier = Modifier.fillMaxWidth())
           Text("${(exportState.progress * 100).roundToInt()}%", style = MaterialTheme.typography.labelSmall)
         } else {
-          Text("Dimensions (${outW} × ${outH})", style = MaterialTheme.typography.labelSmall)
+          Text("${strings.dimensionsLabel} (${outW} × ${outH})", style = MaterialTheme.typography.labelSmall)
           FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf(360 to "360px", 480 to "480px", 720 to "720px", 960 to "960px").forEach { (sz, lbl) ->
               FilterChip(selected = maxEdge == sz, onClick = { maxEdge = sz }, label = { Text(lbl) })
             }
           }
 
-          Text("Frame Rate", style = MaterialTheme.typography.labelSmall)
+          Text(strings.frameRateLabel, style = MaterialTheme.typography.labelSmall)
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(10, 12, 15, 24).forEach { f ->
               FilterChip(selected = fps == f, onClick = { fps = f }, label = { Text("$f fps") })
             }
           }
 
-          Text("Looping", style = MaterialTheme.typography.labelSmall)
+          Text(strings.loopingLabel, style = MaterialTheme.typography.labelSmall)
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = loopCount == 0, onClick = { loopCount = 0 }, label = { Text("Infinite") })
-            FilterChip(selected = loopCount == -1, onClick = { loopCount = -1 }, label = { Text("Play Once") })
-            FilterChip(selected = loopCount == 3, onClick = { loopCount = 3 }, label = { Text("3 Loops") })
+            FilterChip(selected = loopCount == 0, onClick = { loopCount = 0 }, label = { Text(strings.loopInfinite) })
+            FilterChip(selected = loopCount == -1, onClick = { loopCount = -1 }, label = { Text(strings.loopOnce) })
+            FilterChip(selected = loopCount == 3, onClick = { loopCount = 3 }, label = { Text(strings.loopThree) })
           }
 
-          Text("Palette & Size Optimization", style = MaterialTheme.typography.labelSmall)
+          Text(strings.paletteOptimization, style = MaterialTheme.typography.labelSmall)
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            listOf(64 to "Compact (64)", 128 to "Balanced (128)", 256 to "High (256)").forEach { (c, lbl) ->
+            listOf(64 to "64", 128 to "128", 256 to "256").forEach { (c, lbl) ->
               FilterChip(selected = maxColors == c, onClick = { maxColors = c }, label = { Text(lbl, style = MaterialTheme.typography.labelSmall) })
             }
           }
           Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Floyd-Steinberg Dithering (smoother gradients)", style = MaterialTheme.typography.bodySmall)
+            Text(strings.ditheringLabel, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
             Switch(checked = dither, onCheckedChange = { dither = it })
           }
 
-          Text("Range: ${formatTimeMs(range.start.toLong())} – ${formatTimeMs(range.endInclusive.toLong())}", style = MaterialTheme.typography.labelSmall)
+          Text(
+            "${strings.rangeLabel}: ${formatTimeMs(range.start.toLong())} – ${formatTimeMs(range.endInclusive.toLong())}",
+            style = MaterialTheme.typography.labelSmall,
+          )
           RangeSlider(
             value = range,
             onValueChange = { if (it.endInclusive - it.start >= 200f) range = it },
@@ -812,28 +900,213 @@ fun ExportGifDialog(
     },
     confirmButton = {
       when {
-        exportState.result != null -> Button(onClick = onDismiss) { Text("Done") }
-        exportState.isExporting -> TextButton(onClick = onCancelExport) { Text("Cancel Export") }
-        else -> Button(onClick = {
-          onStartExport(
-            GifExportConfig(
-              width = outW,
-              height = outH,
-              fps = fps,
-              startMs = range.start.roundToLong(),
-              endMs = range.endInclusive.roundToLong(),
-              loopCount = loopCount,
-              maxColors = maxColors,
-              dither = dither,
+        exportState.result != null -> Button(onClick = onDismiss) { Text(strings.done) }
+        exportState.isExporting -> TextButton(onClick = onCancelExport) { Text(strings.cancelExportBtn) }
+        else -> Button(
+          onClick = {
+            onStartExport(
+              GifExportConfig(
+                width = outW,
+                height = outH,
+                fps = fps,
+                startMs = range.start.roundToLong(),
+                endMs = range.endInclusive.roundToLong(),
+                loopCount = loopCount,
+                maxColors = maxColors,
+                dither = dither,
+              )
             )
-          )
-        }) { Text("Export GIF") }
+          },
+          modifier = Modifier.testTag("export_gif_confirm_button"),
+        ) { Text(strings.exportGifBtn) }
       }
     },
     dismissButton = {
       if (!exportState.isExporting && exportState.result == null) {
-        TextButton(onClick = onDismiss) { Text("Close") }
+        TextButton(onClick = onDismiss) { Text(strings.close) }
       }
+    },
+  )
+}
+
+@Composable
+fun ExportMcnDialog(
+  projectName: String,
+  onDismiss: () -> Unit,
+  onConfirm: (password: String?) -> Unit,
+) {
+  val strings = LocalAppStrings.current
+  var usePassword by remember { mutableStateOf(false) }
+  var password by remember { mutableStateOf("") }
+  var confirmPassword by remember { mutableStateOf("") }
+
+  val mismatch = usePassword && password != confirmPassword
+  val emptyPwd = usePassword && password.isEmpty()
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("${strings.exportMcnTitle}: $projectName") },
+    text = {
+      Column(modifier = Modifier.width(420.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(strings.exportMcnSubtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(
+          modifier = Modifier.fillMaxWidth().clickable { usePassword = !usePassword },
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+            Text(strings.protectWithPassword, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+          }
+          Switch(checked = usePassword, onCheckedChange = { usePassword = it })
+        }
+
+        if (usePassword) {
+          OutlinedTextField(
+            value = password,
+            onValueChange = { password = it },
+            label = { Text(strings.passwordOptionalLabel) },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth().testTag("mcn_export_password_field"),
+          )
+          OutlinedTextField(
+            value = confirmPassword,
+            onValueChange = { confirmPassword = it },
+            label = { Text(strings.confirmPasswordLabel) },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            isError = mismatch,
+            modifier = Modifier.fillMaxWidth().testTag("mcn_export_confirm_field"),
+          )
+          if (mismatch) {
+            Text(strings.passwordMismatchError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+          }
+        }
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = {
+          onConfirm(if (usePassword) password else null)
+          onDismiss()
+        },
+        enabled = !mismatch && !emptyPwd,
+        modifier = Modifier.testTag("export_mcn_confirm_button"),
+      ) {
+        Text(strings.exportMcnBtn)
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss) { Text(strings.cancel) }
+    },
+  )
+}
+
+@Composable
+fun McnPasswordPromptDialog(
+  errorMessage: String?,
+  onDismiss: () -> Unit,
+  onSubmit: (String) -> Unit,
+) {
+  val strings = LocalAppStrings.current
+  var password by remember { mutableStateOf("") }
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(strings.enterMcnPasswordTitle) },
+    text = {
+      Column(modifier = Modifier.width(380.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(strings.enterMcnPasswordHint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        OutlinedTextField(
+          value = password,
+          onValueChange = { password = it },
+          label = { Text(strings.passwordOptionalLabel) },
+          singleLine = true,
+          visualTransformation = PasswordVisualTransformation(),
+          isError = errorMessage != null,
+          modifier = Modifier.fillMaxWidth().testTag("mcn_unlock_password_field"),
+        )
+        if (!errorMessage.isNullOrBlank()) {
+          Text(errorMessage, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+        }
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = { onSubmit(password) },
+        enabled = password.isNotEmpty(),
+        modifier = Modifier.testTag("mcn_unlock_button"),
+      ) {
+        Text(strings.unlockAndImport)
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss) { Text(strings.cancel) }
+    },
+  )
+}
+
+@Composable
+fun LanguagePickerDialog(
+  currentPref: AppLanguage,
+  resolvedLanguage: AppLanguage,
+  onDismiss: () -> Unit,
+  onSelectLanguage: (AppLanguage) -> Unit,
+) {
+  val strings = LocalAppStrings.current
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(strings.appLanguageLabel) },
+    text = {
+      Column(
+        modifier = Modifier
+          .width(380.dp)
+          .heightIn(max = 420.dp)
+          .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        Text(
+          "${strings.activeLanguageHint}: ${resolvedLanguage.nativeName}",
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.primary,
+        )
+        AppLanguage.selectableLanguages.forEach { lang ->
+          val selected = lang == currentPref
+          Surface(
+            color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier
+              .fillMaxWidth()
+              .clickable {
+                onSelectLanguage(lang)
+                onDismiss()
+              }
+              .testTag("lang_option_${lang.code}"),
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Column {
+                Text(lang.nativeName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                  if (lang.isRtl) "${lang.englishName} • RTL" else lang.englishName,
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              if (selected) {
+                Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+              }
+            }
+          }
+        }
+      }
+    },
+    confirmButton = {
+      TextButton(onClick = onDismiss) { Text(strings.close) }
     },
   )
 }
@@ -861,6 +1134,7 @@ private fun ExportSuccessCard(
   mimeType: String,
   onShare: (android.net.Uri, String) -> Unit,
 ) {
+  val strings = LocalAppStrings.current
   Column(
     modifier = Modifier
       .fillMaxWidth()
@@ -872,15 +1146,18 @@ private fun ExportSuccessCard(
   ) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
       Icon(Icons.Default.CheckCircle, contentDescription = null, tint = StudioSuccessGreen)
-      Text("Saved to Device", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+      Text(strings.savedToDevice, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
     }
-    Text("Location: ${result.displayLocation}", style = MaterialTheme.typography.bodySmall)
-    Text("Frames: ${result.frameCount} • Size: ${"%.1f".format(result.sizeBytes / 1024f)} KB", style = MaterialTheme.typography.labelSmall)
+    Text("${strings.locationPrefix}: ${result.displayLocation}", style = MaterialTheme.typography.bodySmall)
+    Text(
+      "${strings.framesPrefix}: ${result.frameCount} • ${strings.sizePrefix}: ${"%.1f".format(result.sizeBytes / 1024f)} KB",
+      style = MaterialTheme.typography.labelSmall,
+    )
     HorizontalDivider(color = StudioSuccessGreen.copy(alpha = 0.3f))
     OutlinedButton(onClick = { onShare(result.shareUri, mimeType) }, modifier = Modifier.fillMaxWidth()) {
       Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
       Spacer(Modifier.width(6.dp))
-      Text("Share / Open File")
+      Text(strings.shareOpenFile)
     }
   }
 }

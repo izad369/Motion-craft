@@ -8,6 +8,8 @@ import android.media.AudioFormat
 import android.media.Image
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
+import android.media.MediaCodecList
+import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.net.Uri
@@ -48,7 +50,8 @@ data class Mp4ExportConfig(
   val fps: Int = 30,
   val startMs: Long = 0L,
   val endMs: Long = 5000L,
-  val bitrateBps: Int = 6_000_000,
+  val bitrateBps: Int = 4_000_000,
+  val compatibilityMode: Boolean = true,
 )
 
 data class GifExportConfig(
@@ -71,6 +74,123 @@ data class ExportResult(
   val frameCount: Int,
 )
 
+/**
+ * Pure-Kotlin compatibility constraint & ISO-BMFF box inspection utilities (unit-testable on JVM).
+ */
+object Mp4CompatibilitySpec {
+  data class EffectiveParams(
+    val width: Int,
+    val height: Int,
+    val fps: Int,
+    val bitrateBps: Int,
+    val preferBaselineProfile: Boolean,
+  )
+
+  fun ensureEven(v: Int): Int = if (v % 2 == 0) v else (v - 1).coerceAtLeast(2)
+
+  /**
+   * Tablet Compatibility Mode (targets broad Android 11 / Samsung Tab A SM-T295 hardware decoders):
+   * - Caps longest side <= 1280 and pixel budget <= 1280*720 while preserving aspect ratio
+   * - Guarantees even width & height (H.264 macroblock alignment)
+   * - Caps fps <= 30
+   * - Keeps bitrate in safe 1.5 Mbps .. 3.2 Mbps band
+   * - Requests H.264 Baseline Profile Level 3.1
+   */
+  fun computeEffectiveParams(
+    width: Int,
+    height: Int,
+    fps: Int,
+    bitrateBps: Int,
+    compatibilityMode: Boolean,
+  ): EffectiveParams {
+    var w = width.coerceIn(128, 1920)
+    var h = height.coerceIn(128, 1920)
+    var effectiveFps = fps.coerceIn(12, 60)
+    var effectiveBitrate = bitrateBps.coerceIn(800_000, 12_000_000)
+
+    if (compatibilityMode) {
+      val maxDim = max(w, h)
+      if (maxDim > 1280) {
+        val scale = 1280f / maxDim.toFloat()
+        w = (w * scale).roundToInt()
+        h = (h * scale).roundToInt()
+      }
+      val maxPixels = 1280.0 * 720.0
+      val pixels = w.toDouble() * h.toDouble()
+      if (pixels > maxPixels) {
+        val s = kotlin.math.sqrt(maxPixels / pixels)
+        w = (w * s).roundToInt()
+        h = (h * s).roundToInt()
+      }
+      w = ensureEven(w.coerceIn(128, 1280))
+      h = ensureEven(h.coerceIn(128, 1280))
+      effectiveFps = min(effectiveFps, 30)
+      effectiveBitrate = effectiveBitrate.coerceIn(1_200_000, 3_200_000)
+    } else {
+      w = ensureEven(w)
+      h = ensureEven(h)
+    }
+
+    return EffectiveParams(
+      width = w,
+      height = h,
+      fps = effectiveFps,
+      bitrateBps = effectiveBitrate,
+      preferBaselineProfile = compatibilityMode,
+    )
+  }
+
+  /**
+   * Validates top-level ISO BMFF structure of an MP4 container without requiring Android MediaExtractor:
+   * Confirms presence of an 'ftyp' box, non-zero 'mdat' box, and valid 'moov' atom.
+   */
+  fun validateIsoBmffStructure(bytes: ByteArray): Result<Unit> {
+    if (bytes.size < 32) {
+      return Result.failure(IllegalStateException("MP4 file is too small (${bytes.size} bytes)."))
+    }
+    var pos = 0
+    var hasFtyp = false
+    var hasMoov = false
+    var hasMdat = false
+
+    while (pos + 8 <= bytes.size) {
+      val boxSize = readU32(bytes, pos)
+      val boxType = String(bytes, pos + 4, 4, Charsets.US_ASCII)
+      val actualSize = when {
+        boxSize == 0L -> (bytes.size - pos).toLong()
+        boxSize == 1L && pos + 16 <= bytes.size -> {
+          // 64-bit extended box size
+          val hi = readU32(bytes, pos + 8)
+          val lo = readU32(bytes, pos + 12)
+          (hi shl 32) or lo
+        }
+        else -> boxSize
+      }
+      if (actualSize < 8L || pos + actualSize > bytes.size) {
+        return Result.failure(IllegalStateException("Corrupted MP4 box '$boxType' at offset $pos (size=$actualSize)."))
+      }
+      when (boxType) {
+        "ftyp" -> hasFtyp = true
+        "moov" -> hasMoov = true
+        "mdat" -> if (actualSize > 16L) hasMdat = true
+      }
+      pos += actualSize.toInt()
+    }
+
+    if (!hasFtyp) return Result.failure(IllegalStateException("MP4 missing 'ftyp' header box."))
+    if (!hasMoov) return Result.failure(IllegalStateException("MP4 missing 'moov' metadata index box."))
+    if (!hasMdat) return Result.failure(IllegalStateException("MP4 missing media sample data ('mdat')."))
+    return Result.success(Unit)
+  }
+
+  private fun readU32(b: ByteArray, offset: Int): Long {
+    return ((b[offset].toLong() and 0xFF) shl 24) or
+      ((b[offset + 1].toLong() and 0xFF) shl 16) or
+      ((b[offset + 2].toLong() and 0xFF) shl 8) or
+      (b[offset + 3].toLong() and 0xFF)
+  }
+}
+
 class MediaExporter(
   private val context: Context,
   private val renderer: SceneRenderer,
@@ -90,15 +210,77 @@ class MediaExporter(
     }
   }
 
+  private data class SelectedAvcCodec(
+    val codecName: String?,
+    val supportsBaseline31: Boolean,
+    val yuvColorFormat: Int,
+  )
+
+  private fun findAvcEncoders(width: Int, height: Int, preferBaseline: Boolean): List<SelectedAvcCodec> {
+    val list = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+      .filter { it.isEncoder && it.supportedTypes.any { t -> t.equals(MediaFormat.MIMETYPE_VIDEO_AVC, true) } }
+
+    // Prefer hardware encoders first, then software fallback encoders
+    val ordered = list.sortedBy { info ->
+      val name = info.name.lowercase()
+      val isSoftware = name.contains("google") || name.contains("sw") || name.contains("c2.android")
+      if (isSoftware) 1 else 0
+    }
+
+    val candidates = mutableListOf<SelectedAvcCodec>()
+    for (info in ordered) {
+      val caps = runCatching { info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC) }.getOrNull() ?: continue
+      val vCaps = caps.videoCapabilities
+      if (vCaps != null && !vCaps.isSizeSupported(width, height)) continue
+
+      val supportsBaseline31 = if (preferBaseline) {
+        caps.profileLevels.any { pl ->
+          pl.profile == MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline &&
+            pl.level >= MediaCodecInfo.CodecProfileLevel.AVCLevel31
+        }
+      } else false
+
+      val formats = caps.colorFormats
+      val yuvFmt = when {
+        formats.contains(MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420SemiPlanar) ->
+          MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420SemiPlanar
+        formats.contains(MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Planar) ->
+          MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Planar
+        else -> MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible
+      }
+      candidates.add(SelectedAvcCodec(info.name, supportsBaseline31, yuvFmt))
+    }
+
+    if (candidates.isEmpty()) {
+      candidates.add(
+        SelectedAvcCodec(
+          codecName = null,
+          supportsBaseline31 = false,
+          yuvColorFormat = MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible,
+        )
+      )
+    }
+    return candidates
+  }
+
   suspend fun exportMp4(
     project: SceneProject,
     projectDir: File,
     config: Mp4ExportConfig,
     onProgress: (Float, String) -> Unit,
   ): ExportResult = withContext(Dispatchers.Default) {
-    val exportW = ensureEven(config.width.coerceIn(128, 1920))
-    val exportH = ensureEven(config.height.coerceIn(128, 1920))
-    val fps = config.fps.coerceIn(12, 60)
+    val effective = Mp4CompatibilitySpec.computeEffectiveParams(
+      width = config.width,
+      height = config.height,
+      fps = config.fps,
+      bitrateBps = config.bitrateBps,
+      compatibilityMode = config.compatibilityMode,
+    )
+    val exportW = effective.width
+    val exportH = effective.height
+    val fps = effective.fps
+    val bitrate = effective.bitrateBps
+
     val startMs = config.startMs.coerceIn(0L, project.durationMs)
     val endMs = config.endMs.coerceIn(startMs + 200L, max(startMs + 200L, project.durationMs))
     val totalFrames = max(2, (((endMs - startMs) / 1000.0) * fps).roundToInt())
@@ -108,46 +290,81 @@ class MediaExporter(
     val outFile = File(exportsDir, "${safeName}_${System.currentTimeMillis()}.mp4")
     val hasAudibleAudio = hasAudibleAudioInRange(project, projectDir, startMs, endMs)
 
-    onProgress(0.02f, "Initializing H.264 video encoder...")
+    onProgress(0.02f, "Initializing H.264 encoder (${exportW}x$exportH @ ${fps}fps)...")
 
-    val surfaceSuccess = runCatching {
-      encodeMp4ViaEglSurface(
-        project = project,
-        projectDir = projectDir,
-        outFile = outFile,
-        width = exportW,
-        height = exportH,
-        fps = fps,
-        bitrate = config.bitrateBps,
-        startMs = startMs,
-        endMs = endMs,
-        totalFrames = totalFrames,
-        includeAudio = hasAudibleAudio,
-        onProgress = onProgress,
-      )
-    }.isSuccess
+    val codecs = findAvcEncoders(exportW, exportH, effective.preferBaselineProfile)
+    var lastError: Throwable? = null
+    var encodedAndVerified = false
 
-    if (!surfaceSuccess || !outFile.exists() || outFile.length() < 512L) {
+    // Strategy 1: EGL Surface input across candidate AVC encoders (preferring H.264 Baseline 3.1 when compat mode ON)
+    for (codecSpec in codecs) {
+      if (encodedAndVerified) break
       outFile.delete()
-      onProgress(0.05f, "Switching to software YUV420 encoder...")
-      encodeMp4ViaYuvBuffers(
-        project = project,
-        projectDir = projectDir,
-        outFile = outFile,
-        width = exportW,
-        height = exportH,
-        fps = fps,
-        bitrate = config.bitrateBps,
-        startMs = startMs,
-        endMs = endMs,
-        totalFrames = totalFrames,
-        includeAudio = hasAudibleAudio,
-        onProgress = onProgress,
-      )
+      val attempt = runCatching {
+        encodeMp4ViaEglSurface(
+          project = project,
+          projectDir = projectDir,
+          outFile = outFile,
+          width = exportW,
+          height = exportH,
+          fps = fps,
+          bitrate = bitrate,
+          codecSpec = codecSpec,
+          startMs = startMs,
+          endMs = endMs,
+          totalFrames = totalFrames,
+          includeAudio = hasAudibleAudio,
+          onProgress = onProgress,
+        )
+        verifyGeneratedMp4(outFile, exportW, exportH, hasAudibleAudio)
+      }
+      if (attempt.isSuccess) {
+        encodedAndVerified = true
+      } else {
+        lastError = attempt.exceptionOrNull()
+        if (lastError is CancellationException) throw lastError
+      }
     }
 
-    if (!outFile.exists() || outFile.length() < 512L) {
-      throw IllegalStateException("MP4 verification failed: generated video file is empty.")
+    // Strategy 2: YUV420 Buffer input fallback supporting both NV12 (SemiPlanar) and I420 (Planar)
+    if (!encodedAndVerified) {
+      for (codecSpec in codecs.reversed()) {
+        if (encodedAndVerified) break
+        outFile.delete()
+        onProgress(0.05f, "Using YUV420 fallback encoder...")
+        val attempt = runCatching {
+          encodeMp4ViaYuvBuffers(
+            project = project,
+            projectDir = projectDir,
+            outFile = outFile,
+            width = exportW,
+            height = exportH,
+            fps = fps,
+            bitrate = bitrate,
+            codecSpec = codecSpec,
+            startMs = startMs,
+            endMs = endMs,
+            totalFrames = totalFrames,
+            includeAudio = hasAudibleAudio,
+            onProgress = onProgress,
+          )
+          verifyGeneratedMp4(outFile, exportW, exportH, hasAudibleAudio)
+        }
+        if (attempt.isSuccess) {
+          encodedAndVerified = true
+        } else {
+          lastError = attempt.exceptionOrNull()
+          if (lastError is CancellationException) throw lastError
+        }
+      }
+    }
+
+    if (!encodedAndVerified) {
+      outFile.delete()
+      throw IllegalStateException(
+        "MP4 export verification failed: ${lastError?.message ?: "Unable to produce playable H.264 MP4."}",
+        lastError,
+      )
     }
 
     onProgress(0.96f, "Saving video to Movies/MotionCraft...")
@@ -163,6 +380,55 @@ class MediaExporter(
       sizeBytes = outFile.length(),
       frameCount = totalFrames,
     )
+  }
+
+  private fun verifyGeneratedMp4(
+    outFile: File,
+    expectedW: Int,
+    expectedH: Int,
+    expectAudio: Boolean,
+  ) {
+    if (!outFile.exists() || outFile.length() < 512L) {
+      error("Generated MP4 file is missing or empty.")
+    }
+    // 1. Validate ISO BMFF top-level ftyp / moov / mdat boxes
+    Mp4CompatibilitySpec.validateIsoBmffStructure(outFile.readBytes()).getOrThrow()
+
+    // 2. Validate via Android MediaExtractor: readable H.264 track, CSD-0 config, non-zero duration & first sample
+    val extractor = MediaExtractor()
+    try {
+      extractor.setDataSource(outFile.absolutePath)
+      val trackCount = extractor.trackCount
+      if (trackCount <= 0) error("MediaExtractor found 0 tracks in MP4.")
+
+      var videoIdx = -1
+      var audioIdx = -1
+      for (i in 0 until trackCount) {
+        val fmt = extractor.getTrackFormat(i)
+        val mime = fmt.getString(MediaFormat.KEY_MIME) ?: ""
+        if (mime.startsWith("video/") && videoIdx < 0) {
+          videoIdx = i
+          val w = if (fmt.containsKey(MediaFormat.KEY_WIDTH)) fmt.getInteger(MediaFormat.KEY_WIDTH) else 0
+          val h = if (fmt.containsKey(MediaFormat.KEY_HEIGHT)) fmt.getInteger(MediaFormat.KEY_HEIGHT) else 0
+          if (w <= 0 || h <= 0) error("Invalid video track dimensions ${w}x${h}.")
+          if (w != expectedW || h != expectedH) {
+            error("Track dimension mismatch: expected ${expectedW}x$expectedH, got ${w}x$h.")
+          }
+          if (!fmt.containsKey("csd-0")) error("MP4 video track missing AVC csd-0 decoder config.")
+        } else if (mime.startsWith("audio/") && audioIdx < 0) {
+          audioIdx = i
+        }
+      }
+      if (videoIdx < 0) error("No video track present in MP4.")
+      if (expectAudio && audioIdx < 0) error("Expected AAC audio track missing in MP4.")
+
+      extractor.selectTrack(videoIdx)
+      val probeBuf = ByteBuffer.allocate(256 * 1024)
+      val sampleBytes = extractor.readSampleData(probeBuf, 0)
+      if (sampleBytes <= 0) error("MP4 video track contains no readable samples.")
+    } finally {
+      runCatching { extractor.release() }
+    }
   }
 
   private fun hasAudibleAudioInRange(
@@ -217,7 +483,7 @@ class MediaExporter(
         for (i in 0 until totalFrames) {
           coroutineContext.ensureActive()
           val progress = i.toFloat() / totalFrames.toFloat()
-          onProgress(progress * 0.92f, "Encoding GIF frame ${i + 1} / $totalFrames")
+          onProgress(progress * 0.90f, "Encoding GIF frame ${i + 1} / $totalFrames")
           val t = startMs + ((endMs - startMs) * i) / max(1, totalFrames - 1)
           renderer.renderToBitmap(
             project = project,
@@ -237,16 +503,16 @@ class MediaExporter(
       reusableBitmap.recycle()
     }
 
-    // Verify GIF89a header
-    val headerValid = runCatching {
-      FileInputStream(outFile).use { fis ->
-        val buf = ByteArray(6)
-        fis.read(buf) == 6 && String(buf, Charsets.US_ASCII) == "GIF89a"
-      }
-    }.getOrDefault(false)
-
-    if (!headerValid || outFile.length() < 64L) {
-      throw IllegalStateException("GIF verification failed: invalid GIF89a output.")
+    onProgress(0.93f, "Validating GIF89a LZW integrity...")
+    val validation = GifStructuralValidator.validate(
+      bytes = outFile.readBytes(),
+      expectedWidth = exportW,
+      expectedHeight = exportH,
+      expectedMinFrames = totalFrames,
+    )
+    if (!validation.valid) {
+      outFile.delete()
+      throw IllegalStateException("GIF verification failed: ${validation.error}")
     }
 
     onProgress(0.96f, "Saving GIF to Pictures/MotionCraft...")
@@ -264,6 +530,35 @@ class MediaExporter(
     )
   }
 
+  private fun buildVideoFormat(
+    width: Int,
+    height: Int,
+    fps: Int,
+    bitrate: Int,
+    colorFormat: Int,
+    useBaseline31: Boolean,
+  ): MediaFormat {
+    return MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
+      setInteger(MediaFormat.KEY_COLOR_FORMAT, colorFormat)
+      setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
+      setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+      setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+      if (useBaseline31) {
+        setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
+        setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel31)
+      }
+    }
+  }
+
+  private fun createEncoder(codecName: String?): MediaCodec {
+    return if (codecName != null) {
+      runCatching { MediaCodec.createByCodecName(codecName) }
+        .getOrElse { MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC) }
+    } else {
+      MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+    }
+  }
+
   private suspend fun encodeMp4ViaEglSurface(
     project: SceneProject,
     projectDir: File,
@@ -272,20 +567,14 @@ class MediaExporter(
     height: Int,
     fps: Int,
     bitrate: Int,
+    codecSpec: SelectedAvcCodec,
     startMs: Long,
     endMs: Long,
     totalFrames: Int,
     includeAudio: Boolean,
     onProgress: (Float, String) -> Unit,
   ) {
-    val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
-      setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-      setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
-      setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-      setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
-    }
-
-    val videoEncoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+    val videoEncoder = createEncoder(codecSpec.codecName)
     var audioEncoder: MediaCodec? = null
     var inputSurface: Surface? = null
     var eglHelper: EglBitmapBlitter? = null
@@ -306,9 +595,26 @@ class MediaExporter(
     var audioFramesFed = 0L
     var audioInputDone = !includeAudio
     var audioOutputDone = !includeAudio
+    var lastVideoPtsUs = -1L
+    var lastAudioPtsUs = -1L
+    val reusableAudioByteBuf = ByteBuffer.allocate(1024 * AudioClipMixer.BYTES_PER_FRAME).order(ByteOrder.LITTLE_ENDIAN)
 
     try {
-      videoEncoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+      val format = buildVideoFormat(
+        width = width,
+        height = height,
+        fps = fps,
+        bitrate = bitrate,
+        colorFormat = MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface,
+        useBaseline31 = codecSpec.supportsBaseline31,
+      )
+      try {
+        videoEncoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+      } catch (_: Throwable) {
+        // Retry without explicit profile/level if device rejects explicit Baseline keys
+        val basic = buildVideoFormat(width, height, fps, bitrate, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface, false)
+        videoEncoder.configure(basic, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+      }
       inputSurface = videoEncoder.createInputSurface()
       eglHelper = EglBitmapBlitter(inputSurface, width, height)
       videoEncoder.start()
@@ -371,10 +677,10 @@ class MediaExporter(
                 val windowStart = startMs + (audioFramesFed * 1000L) / AudioClipMixer.TARGET_SAMPLE_RATE
                 val mixed = AudioClipMixer.mixWindowFromPcmFiles(project.audioClips, audioDir, windowStart, framesHere)
                 inBuf.clear()
-                val bb = ByteBuffer.allocate(framesHere * AudioClipMixer.BYTES_PER_FRAME).order(ByteOrder.LITTLE_ENDIAN)
-                for (s in mixed) bb.putShort(s)
-                bb.flip()
-                inBuf.put(bb)
+                reusableAudioByteBuf.clear()
+                for (s in mixed) reusableAudioByteBuf.putShort(s)
+                reusableAudioByteBuf.flip()
+                inBuf.put(reusableAudioByteBuf)
                 val ptsUs = (audioFramesFed * 1_000_000L) / AudioClipMixer.TARGET_SAMPLE_RATE
                 aEnc.queueInputBuffer(inIdx, 0, framesHere * AudioClipMixer.BYTES_PER_FRAME, ptsUs, 0)
                 audioFramesFed += framesHere
@@ -394,6 +700,10 @@ class MediaExporter(
             val encoded = aEnc.getOutputBuffer(outIdx)!!
             if ((aInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) aInfo.size = 0
             if (aInfo.size > 0) {
+              if (aInfo.presentationTimeUs <= lastAudioPtsUs) {
+                aInfo.presentationTimeUs = lastAudioPtsUs + 1L
+              }
+              lastAudioPtsUs = aInfo.presentationTimeUs
               encoded.position(aInfo.offset)
               encoded.limit(aInfo.offset + aInfo.size)
               if (muxerStarted) {
@@ -430,7 +740,11 @@ class MediaExporter(
           } else if (outIdx >= 0) {
             val encoded = videoEncoder.getOutputBuffer(outIdx)!!
             if ((vInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) vInfo.size = 0
-            if (vInfo.size != 0) {
+            if (vInfo.size > 0) {
+              if (vInfo.presentationTimeUs <= lastVideoPtsUs) {
+                vInfo.presentationTimeUs = lastVideoPtsUs + 1L
+              }
+              lastVideoPtsUs = vInfo.presentationTimeUs
               encoded.position(vInfo.offset)
               encoded.limit(vInfo.offset + vInfo.size)
               if (muxerStarted) {
@@ -450,7 +764,6 @@ class MediaExporter(
         }
       }
 
-      // Prime audio format first if audio exists
       if (includeAudio) {
         var safety = 0
         while (audioFormat == null && safety < 24 && !audioOutputDone) {
@@ -483,6 +796,10 @@ class MediaExporter(
         onProgress(0.93f, "Mixing AAC audio track...")
         pumpAudioStep(drainToEnd = true)
       }
+
+      if (!muxerStarted) error("MP4 muxer never started (encoder produced no valid output format).")
+      muxerStarted = false
+      muxer.stop()
     } catch (e: CancellationException) {
       throw e
     } finally {
@@ -506,20 +823,14 @@ class MediaExporter(
     height: Int,
     fps: Int,
     bitrate: Int,
+    codecSpec: SelectedAvcCodec,
     startMs: Long,
     endMs: Long,
     totalFrames: Int,
     includeAudio: Boolean,
     onProgress: (Float, String) -> Unit,
   ) {
-    val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
-      setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
-      setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
-      setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-      setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
-    }
-
-    val videoEncoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+    val videoEncoder = createEncoder(codecSpec.codecName)
     var audioEncoder: MediaCodec? = null
     var muxer: MediaMuxer? = null
     var videoTrackIdx = -1
@@ -538,9 +849,26 @@ class MediaExporter(
     var audioFramesFed = 0L
     var audioInputDone = !includeAudio
     var audioOutputDone = !includeAudio
+    var lastVideoPtsUs = -1L
+    var lastAudioPtsUs = -1L
+    val reusableAudioByteBuf = ByteBuffer.allocate(1024 * AudioClipMixer.BYTES_PER_FRAME).order(ByteOrder.LITTLE_ENDIAN)
+    val chosenColorFmt = codecSpec.yuvColorFormat
 
     try {
-      videoEncoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+      val format = buildVideoFormat(
+        width = width,
+        height = height,
+        fps = fps,
+        bitrate = bitrate,
+        colorFormat = chosenColorFmt,
+        useBaseline31 = codecSpec.supportsBaseline31,
+      )
+      try {
+        videoEncoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+      } catch (_: Throwable) {
+        val basic = buildVideoFormat(width, height, fps, bitrate, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible, false)
+        videoEncoder.configure(basic, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+      }
       videoEncoder.start()
 
       if (includeAudio) {
@@ -595,10 +923,10 @@ class MediaExporter(
                 val windowStart = startMs + (audioFramesFed * 1000L) / AudioClipMixer.TARGET_SAMPLE_RATE
                 val mixed = AudioClipMixer.mixWindowFromPcmFiles(project.audioClips, audioDir, windowStart, framesHere)
                 inBuf.clear()
-                val bb = ByteBuffer.allocate(framesHere * AudioClipMixer.BYTES_PER_FRAME).order(ByteOrder.LITTLE_ENDIAN)
-                for (s in mixed) bb.putShort(s)
-                bb.flip()
-                inBuf.put(bb)
+                reusableAudioByteBuf.clear()
+                for (s in mixed) reusableAudioByteBuf.putShort(s)
+                reusableAudioByteBuf.flip()
+                inBuf.put(reusableAudioByteBuf)
                 val ptsUs = (audioFramesFed * 1_000_000L) / AudioClipMixer.TARGET_SAMPLE_RATE
                 aEnc.queueInputBuffer(inIdx, 0, framesHere * AudioClipMixer.BYTES_PER_FRAME, ptsUs, 0)
                 audioFramesFed += framesHere
@@ -617,6 +945,10 @@ class MediaExporter(
             val encoded = aEnc.getOutputBuffer(outIdx)!!
             if ((aInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) aInfo.size = 0
             if (aInfo.size > 0) {
+              if (aInfo.presentationTimeUs <= lastAudioPtsUs) {
+                aInfo.presentationTimeUs = lastAudioPtsUs + 1L
+              }
+              lastAudioPtsUs = aInfo.presentationTimeUs
               encoded.position(aInfo.offset)
               encoded.limit(aInfo.offset + aInfo.size)
               if (muxerStarted) {
@@ -675,7 +1007,11 @@ class MediaExporter(
                 (width * height * 3) / 2
               } else {
                 val buf = videoEncoder.getInputBuffer(inIdx)!!
-                fillYuv420PlanarBuffer(buf, argb, width, height)
+                if (chosenColorFmt == MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420SemiPlanar) {
+                  fillYuv420SemiPlanarBuffer(buf, argb, width, height)
+                } else {
+                  fillYuv420PlanarBuffer(buf, argb, width, height)
+                }
               }
               val ptsUs = (frameIdx.toLong() * 1_000_000L) / fps.toLong()
               videoEncoder.queueInputBuffer(inIdx, 0, bytesWritten, ptsUs, 0)
@@ -693,7 +1029,11 @@ class MediaExporter(
         } else if (outIdx >= 0) {
           val encoded = videoEncoder.getOutputBuffer(outIdx)!!
           if ((info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) info.size = 0
-          if (info.size != 0) {
+          if (info.size > 0) {
+            if (info.presentationTimeUs <= lastVideoPtsUs) {
+              info.presentationTimeUs = lastVideoPtsUs + 1L
+            }
+            lastVideoPtsUs = info.presentationTimeUs
             encoded.position(info.offset)
             encoded.limit(info.offset + info.size)
             if (muxerStarted) {
@@ -717,6 +1057,11 @@ class MediaExporter(
         onProgress(0.93f, "Finalizing AAC audio...")
         pumpAudioStep(drainToEnd = true)
       }
+      if (!muxerStarted) error("YUV MP4 muxer never started.")
+      muxerStarted = false
+      muxer.stop()
+    } catch (e: CancellationException) {
+      throw e
     } finally {
       frameBitmap.recycle()
       runCatching { videoEncoder.stop() }
@@ -789,6 +1134,30 @@ class MediaExporter(
     return frameSize + frameSize / 2
   }
 
+  private fun fillYuv420SemiPlanarBuffer(buf: ByteBuffer, argb: IntArray, w: Int, h: Int): Int {
+    buf.clear()
+    val frameSize = w * h
+    var yIndex = 0
+    var uvIndex = frameSize
+    for (j in 0 until h) {
+      for (i in 0 until w) {
+        val c = argb[j * w + i]
+        val r = (c shr 16) and 0xFF
+        val g = (c shr 8) and 0xFF
+        val b = c and 0xFF
+        val y = (((66 * r + 129 * g + 25 * b + 128) shr 8) + 16).coerceIn(0, 255)
+        buf.put(yIndex++, y.toByte())
+        if ((j and 1) == 0 && (i and 1) == 0) {
+          val u = (((-38 * r - 74 * g + 112 * b + 128) shr 8) + 128).coerceIn(0, 255)
+          val v = (((112 * r - 94 * g - 18 * b + 128) shr 8) + 128).coerceIn(0, 255)
+          buf.put(uvIndex++, u.toByte())
+          buf.put(uvIndex++, v.toByte())
+        }
+      }
+    }
+    return frameSize + frameSize / 2
+  }
+
   private fun saveToMediaStoreVideo(source: File, fileName: String): Uri? {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
       val destDir = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: return null
@@ -808,6 +1177,7 @@ class MediaExporter(
     return runCatching {
       resolver.openOutputStream(uri)?.use { out ->
         FileInputStream(source).use { inp -> inp.copyTo(out) }
+        out.flush()
       }
       values.clear()
       values.put(MediaStore.Video.Media.IS_PENDING, 0)
@@ -835,6 +1205,7 @@ class MediaExporter(
     return runCatching {
       resolver.openOutputStream(uri)?.use { out ->
         FileInputStream(source).use { inp -> inp.copyTo(out) }
+        out.flush()
       }
       values.clear()
       values.put(MediaStore.Images.Media.IS_PENDING, 0)
@@ -842,8 +1213,6 @@ class MediaExporter(
       uri
     }.getOrNull()
   }
-
-  private fun ensureEven(v: Int): Int = if (v % 2 == 0) v else v - 1
 }
 
 private class EglBitmapBlitter(

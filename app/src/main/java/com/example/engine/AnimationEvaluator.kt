@@ -75,6 +75,7 @@ object AnimationEvaluator {
 
   fun evaluateLocal(obj: SceneObject, timeMs: Long): EvaluatedTransform {
     val track = obj.track
+    val baseFill = if (obj.type == ObjectType.TEXT) obj.textColor else obj.fillColor
     if (track.keyframes.isEmpty()) {
       return EvaluatedTransform(
         x = obj.x,
@@ -85,7 +86,7 @@ object AnimationEvaluator {
         scaleX = obj.scaleX,
         scaleY = obj.scaleY,
         opacity = obj.opacity.coerceIn(0f, 1f),
-        fillColor = obj.fillColor,
+        fillColor = baseFill,
         strokeColor = obj.strokeColor,
       )
     }
@@ -108,7 +109,7 @@ object AnimationEvaluator {
     val scaleX = evaluateScalar(byProp[KeyframeProperty.SCALE_X], effectiveTimeMs, obj.scaleX).coerceAtLeast(0.02f)
     val scaleY = evaluateScalar(byProp[KeyframeProperty.SCALE_Y], effectiveTimeMs, obj.scaleY).coerceAtLeast(0.02f)
     val opacity = evaluateScalar(byProp[KeyframeProperty.OPACITY], effectiveTimeMs, obj.opacity).coerceIn(0f, 1f)
-    val fillColor = evaluateColor(byProp[KeyframeProperty.FILL_COLOR], effectiveTimeMs, obj.fillColor)
+    val fillColor = evaluateColor(byProp[KeyframeProperty.FILL_COLOR], effectiveTimeMs, baseFill)
     val strokeColor = evaluateColor(byProp[KeyframeProperty.STROKE_COLOR], effectiveTimeMs, obj.strokeColor)
 
     return EvaluatedTransform(
@@ -123,6 +124,120 @@ object AnimationEvaluator {
       fillColor = fillColor,
       strokeColor = strokeColor,
     )
+  }
+
+  /**
+   * Ensures direct touch manipulation or property panel editing on an already-animated object
+   * NEVER snaps back or gets locked out:
+   * - If autoKeyframe=true (or playhead is within 45ms of an existing keyframe), upserts keyframes.
+   * - Otherwise, updates base properties AND shifts/scales any existing keyframes for modified
+   *   properties so the evaluated value at [timeMs] immediately matches the user's new value while
+   *   preserving the relative motion shape!
+   */
+  fun applyDirectEdits(
+    obj: SceneObject,
+    beforeEval: EvaluatedTransform,
+    editedObj: SceneObject,
+    timeMs: Long,
+    autoKeyframe: Boolean,
+  ): SceneObject {
+    var updatedKfs = editedObj.track.keyframes
+    val effectiveT = if (updatedKfs.isEmpty()) {
+      timeMs
+    } else {
+      remapTimeForTrack(
+        timeMs = timeMs,
+        keyframes = updatedKfs,
+        loopMode = editedObj.track.loopMode,
+        loopCount = editedObj.track.loopCount,
+        speedMultiplier = editedObj.track.speedMultiplier,
+      )
+    }
+
+    fun upsertScalar(prop: KeyframeProperty, newVal: Float) {
+      val idx = updatedKfs.indexOfFirst { it.property == prop && kotlin.math.abs(it.timeMs - effectiveT) <= 45L }
+      val next = updatedKfs.toMutableList()
+      if (idx >= 0) {
+        next[idx] = next[idx].copy(value = newVal)
+      } else {
+        next.add(Keyframe(timeMs = effectiveT, property = prop, value = newVal))
+      }
+      updatedKfs = next.sortedBy { it.timeMs }
+    }
+
+    fun upsertColor(prop: KeyframeProperty, newColor: Int) {
+      val idx = updatedKfs.indexOfFirst { it.property == prop && kotlin.math.abs(it.timeMs - effectiveT) <= 45L }
+      val next = updatedKfs.toMutableList()
+      if (idx >= 0) {
+        next[idx] = next[idx].copy(colorValue = newColor)
+      } else {
+        next.add(Keyframe(timeMs = effectiveT, property = prop, colorValue = newColor))
+      }
+      updatedKfs = next.sortedBy { it.timeMs }
+    }
+
+    fun adjustScalarTrack(prop: KeyframeProperty, oldVal: Float, newVal: Float, isRatio: Boolean, minClamp: Float = -1e9f, maxClamp: Float = 1e9f) {
+      if (kotlin.math.abs(newVal - oldVal) <= 0.0005f) return
+      val hasTrack = updatedKfs.any { it.property == prop }
+      if (!hasTrack) {
+        if (autoKeyframe) upsertScalar(prop, newVal)
+        return
+      }
+      if (autoKeyframe) {
+        upsertScalar(prop, newVal)
+      } else {
+        updatedKfs = updatedKfs.map { kf ->
+          if (kf.property != prop) kf
+          else {
+            val nextVal = if (isRatio && kotlin.math.abs(oldVal) > 0.02f) {
+              (kf.value * (newVal / oldVal)).coerceIn(minClamp, maxClamp)
+            } else {
+              (kf.value + (newVal - oldVal)).coerceIn(minClamp, maxClamp)
+            }
+            kf.copy(value = nextVal)
+          }
+        }
+      }
+    }
+
+    fun adjustColorTrack(prop: KeyframeProperty, oldColor: Int, newColor: Int) {
+      if (newColor == oldColor) return
+      val hasTrack = updatedKfs.any { it.property == prop }
+      if (!hasTrack) {
+        if (autoKeyframe) upsertColor(prop, newColor)
+        return
+      }
+      if (autoKeyframe) {
+        upsertColor(prop, newColor)
+      } else {
+        val nearIdx = updatedKfs.indexOfFirst { it.property == prop && kotlin.math.abs(it.timeMs - effectiveT) <= 120L }
+        updatedKfs = if (nearIdx >= 0) {
+          updatedKfs.mapIndexed { idx, kf -> if (idx == nearIdx) kf.copy(colorValue = newColor) else kf }
+        } else {
+          // Insert a color keyframe or shift existing ones if uniform
+          val distinctColors = updatedKfs.filter { it.property == prop }.mapNotNull { it.colorValue }.distinct()
+          if (distinctColors.size <= 1) {
+            updatedKfs.map { kf -> if (kf.property == prop) kf.copy(colorValue = newColor) else kf }
+          } else {
+            (updatedKfs + Keyframe(timeMs = effectiveT, property = prop, colorValue = newColor)).sortedBy { it.timeMs }
+          }
+        }
+      }
+    }
+
+    val newFill = if (editedObj.type == ObjectType.TEXT) editedObj.textColor else editedObj.fillColor
+    adjustScalarTrack(KeyframeProperty.X, beforeEval.x, editedObj.x, isRatio = false)
+    adjustScalarTrack(KeyframeProperty.Y, beforeEval.y, editedObj.y, isRatio = false)
+    adjustScalarTrack(KeyframeProperty.WIDTH, beforeEval.width, editedObj.width, isRatio = true, minClamp = 8f)
+    adjustScalarTrack(KeyframeProperty.HEIGHT, beforeEval.height, editedObj.height, isRatio = true, minClamp = 8f)
+    adjustScalarTrack(KeyframeProperty.ROTATION, beforeEval.rotation, editedObj.rotation, isRatio = false)
+    adjustScalarTrack(KeyframeProperty.SCALE_X, beforeEval.scaleX, editedObj.scaleX, isRatio = true, minClamp = 0.02f, maxClamp = 12f)
+    adjustScalarTrack(KeyframeProperty.SCALE_Y, beforeEval.scaleY, editedObj.scaleY, isRatio = true, minClamp = 0.02f, maxClamp = 12f)
+    adjustScalarTrack(KeyframeProperty.OPACITY, beforeEval.opacity, editedObj.opacity, isRatio = false, minClamp = 0f, maxClamp = 1f)
+    adjustColorTrack(KeyframeProperty.FILL_COLOR, beforeEval.fillColor, newFill)
+    adjustColorTrack(KeyframeProperty.STROKE_COLOR, beforeEval.strokeColor, editedObj.strokeColor)
+
+    return editedObj.copy(track = editedObj.track.copy(keyframes = updatedKfs))
   }
 
   private fun remapTimeForTrack(

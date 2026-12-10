@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.example.engine.AudioClipMixer
 import com.example.engine.AudioProcessor
 import com.example.engine.MotionRecorderProcessor
 import com.example.engine.SceneRenderer
@@ -59,6 +60,8 @@ data class CustomStickerList(
 data class ProjectSummaryList(
   val lastOpenedId: String? = null,
   val darkTheme: Boolean = true,
+  val languageCode: String = "auto",
+  val hasCompletedTutorial: Boolean = false,
 )
 
 object MotionCraftSerializer {
@@ -310,15 +313,172 @@ class ProjectRepository(
       }
     }
 
+    // Always maintain native .mcn binary container inside project folder
+    runCatching {
+      val mcnBytes = packageProjectToMcnBytes(updated, password = null)
+      val mcnFile = File(dir, "project.mcn")
+      val mcnTmp = File(dir, "project.mcn.tmp")
+      mcnTmp.writeBytes(mcnBytes)
+      mcnTmp.renameTo(mcnFile)
+    }
+
     val prefs = loadPreferences()
     savePreferences(prefs.copy(lastOpenedId = updated.id))
     updated
   }
 
+  private fun packageProjectToMcnBytes(
+    project: SceneProject,
+    password: String? = null,
+  ): ByteArray {
+    val dir = getProjectDir(project.id)
+    val assetsMap = linkedMapOf<String, ByteArray>()
+    File(dir, "assets").listFiles()?.forEach { f ->
+      if (f.isFile && !f.name.endsWith(".tmp")) {
+        assetsMap[f.name] = f.readBytes()
+      }
+    }
+    val audioMap = linkedMapOf<String, ByteArray>()
+    File(dir, "audio").listFiles()?.forEach { f ->
+      if (f.isFile && !f.name.endsWith(".tmp")) {
+        audioMap[f.name] = f.readBytes()
+      }
+    }
+    val stickerMap = linkedMapOf<String, ByteArray>()
+    project.objects.mapNotNull { it.customStickerFileName }.distinct().forEach { stickerName ->
+      val f = File(customStickersDir, stickerName)
+      if (f.isFile) {
+        stickerMap[stickerName] = f.readBytes()
+      }
+    }
+    val thumbFile = File(dir, "thumbnail.png")
+    val thumbBytes = if (thumbFile.isFile) thumbFile.readBytes() else null
+
+    return McnArchiveCodec.encode(
+      project = project,
+      assets = assetsMap,
+      audioFiles = audioMap,
+      customStickers = stickerMap,
+      thumbnailBytes = thumbBytes,
+      password = password,
+    )
+  }
+
+  suspend fun exportMcnToUri(
+    project: SceneProject,
+    destUri: Uri,
+    password: String? = null,
+    renderer: SceneRenderer? = null,
+  ): Result<Long> = withContext(Dispatchers.IO) {
+    runCatching {
+      val saved = saveProject(project, renderer)
+      val bytes = packageProjectToMcnBytes(saved, password = password)
+      context.contentResolver.openOutputStream(destUri)?.use { out ->
+        out.write(bytes)
+        out.flush()
+      } ?: error("Unable to open output stream for .mcn export")
+      bytes.size.toLong()
+    }
+  }
+
+  suspend fun inspectMcnUri(sourceUri: Uri): McnArchiveCodec.McnHeaderInspection = withContext(Dispatchers.IO) {
+    runCatching {
+      val bytes = context.contentResolver.openInputStream(sourceUri)?.use { it.readBytes() }
+        ?: return@withContext McnArchiveCodec.McnHeaderInspection.Corrupted("Cannot read .mcn file.")
+      McnArchiveCodec.inspectHeader(bytes)
+    }.getOrElse {
+      McnArchiveCodec.McnHeaderInspection.Corrupted(it.message ?: "Failed to read .mcn file.")
+    }
+  }
+
+  suspend fun importMcnFromUri(
+    sourceUri: Uri,
+    password: String? = null,
+    renderer: SceneRenderer? = null,
+  ): McnArchiveCodec.McnDecodeResult = withContext(Dispatchers.IO) {
+    val bytes = runCatching {
+      context.contentResolver.openInputStream(sourceUri)?.use { it.readBytes() }
+    }.getOrNull() ?: return@withContext McnArchiveCodec.McnDecodeResult.Corrupted("Cannot open .mcn file.")
+
+    when (val decoded = McnArchiveCodec.decode(bytes, password)) {
+      is McnArchiveCodec.McnDecodeResult.Success -> {
+        val payload = decoded.payload
+        // Assign a fresh ID when importing so existing workspace projects aren't clobbered
+        val importedId = UUID.randomUUID().toString()
+        val dir = getProjectDir(importedId)
+        val assetsDir = File(dir, "assets").apply { mkdirs() }
+        val audioDir = File(dir, "audio").apply { mkdirs() }
+
+        payload.assets.forEach { (name, data) ->
+          File(assetsDir, name).writeBytes(data)
+        }
+        payload.audioFiles.forEach { (name, data) ->
+          File(audioDir, name).writeBytes(data)
+        }
+        // Ensure PCM cache exists for every imported audio clip if only raw audio was packaged
+        for (clip in payload.project.audioClips) {
+          val rawFile = File(audioDir, clip.assetFileName)
+          val pcmFile = File(audioDir, AudioClipMixer.pcmCacheNameFor(clip.assetFileName))
+          if (rawFile.exists() && !pcmFile.exists()) {
+            AudioProcessor.decodeAudioAsset(rawFile, audioDir, clip.assetFileName)
+          }
+        }
+        // Unpack and register any referenced custom stickers
+        if (payload.customStickers.isNotEmpty()) {
+          val existingStickers = loadCustomStickers().toMutableList()
+          payload.customStickers.forEach { (name, data) ->
+            val destSticker = File(customStickersDir, name)
+            if (!destSticker.exists()) {
+              destSticker.writeBytes(data)
+            }
+            if (existingStickers.none { it.fileName == name }) {
+              val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+              BitmapFactory.decodeFile(destSticker.absolutePath, bounds)
+              existingStickers.add(
+                0,
+                CustomSticker(
+                  name = name.substringBeforeLast('.').take(28),
+                  fileName = name,
+                  width = bounds.outWidth.coerceAtLeast(64),
+                  height = bounds.outHeight.coerceAtLeast(64),
+                )
+              )
+            }
+          }
+          saveCustomStickers(existingStickers)
+        }
+
+        payload.thumbnailBytes?.let { tb ->
+          File(dir, "thumbnail.png").writeBytes(tb)
+        }
+
+        val importedProject = payload.project.copy(
+          id = importedId,
+          updatedAt = System.currentTimeMillis(),
+        )
+        val finalized = saveProject(importedProject, renderer)
+        McnArchiveCodec.McnDecodeResult.Success(payload.copy(project = finalized))
+      }
+      else -> decoded
+    }
+  }
+
   suspend fun loadProject(projectId: String): SceneProject? = withContext(Dispatchers.IO) {
-    val file = File(getProjectDir(projectId), "project.json")
-    if (!file.exists()) return@withContext null
-    MotionCraftSerializer.projectFromJson(file.readText())
+    val dir = getProjectDir(projectId)
+    val jsonFile = File(dir, "project.json")
+    if (jsonFile.exists()) {
+      val parsed = MotionCraftSerializer.projectFromJson(jsonFile.readText())
+      if (parsed != null) return@withContext parsed
+    }
+    // Fall back to project.mcn if project.json is missing/damaged
+    val mcnFile = File(dir, "project.mcn")
+    if (mcnFile.exists()) {
+      val res = McnArchiveCodec.decode(mcnFile.readBytes())
+      if (res is McnArchiveCodec.McnDecodeResult.Success) {
+        return@withContext res.payload.project
+      }
+    }
+    null
   }
 
   suspend fun duplicateProject(

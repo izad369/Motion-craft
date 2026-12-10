@@ -18,6 +18,7 @@ import android.graphics.Shader
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.util.LruCache
 import com.example.model.BackgroundType
 import com.example.model.GradientDirection
 import com.example.model.GradientFillConfig
@@ -47,6 +48,15 @@ class SceneRenderer(
   private val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG)
   private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG)
   private val textStrokePaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG)
+  private val checkerLightPaint = Paint().apply { color = Color.rgb(226, 232, 240) }
+  private val checkerDarkPaint = Paint().apply { color = Color.rgb(186, 196, 210) }
+
+  private val scratchSrcRect = Rect()
+  private val scratchDstRect = RectF()
+  private val scratchLayerRect = RectF()
+  private val scratchOvalRect = RectF()
+  private val scratchPath = Path()
+  private val staticLayoutCache = LruCache<String, StaticLayout>(32)
 
   fun renderToBitmap(
     project: SceneProject,
@@ -167,26 +177,24 @@ class SceneRenderer(
           paint.alpha = (bg.imageOpacity.coerceIn(0f, 1f) * 255).toInt()
           val srcAspect = bmp.width.toFloat() / bmp.height.toFloat()
           val dstAspect = w / h
-          val dstRect = RectF(0f, 0f, w, h)
-          val srcRect = if (srcAspect > dstAspect) {
+          scratchDstRect.set(0f, 0f, w, h)
+          if (srcAspect > dstAspect) {
             val cropW = bmp.height * dstAspect
             val left = ((bmp.width - cropW) / 2f).toInt()
-            Rect(left, 0, (left + cropW).toInt(), bmp.height)
+            scratchSrcRect.set(left, 0, (left + cropW).toInt(), bmp.height)
           } else {
             val cropH = bmp.width / dstAspect
             val top = ((bmp.height - cropH) / 2f).toInt()
-            Rect(0, top, bmp.width, (top + cropH).toInt())
+            scratchSrcRect.set(0, top, bmp.width, (top + cropH).toInt())
           }
-          canvas.drawBitmap(bmp, srcRect, dstRect, paint)
+          canvas.drawBitmap(bmp, scratchSrcRect, scratchDstRect, paint)
           paint.alpha = 255
         }
       }
       BackgroundType.TRANSPARENT -> {
         if (drawCheckerboard) {
           val tile = max(24f, min(w, h) / 24f)
-          val light = Paint().apply { color = Color.rgb(226, 232, 240) }
-          val dark = Paint().apply { color = Color.rgb(186, 196, 210) }
-          canvas.drawRect(0f, 0f, w, h, light)
+          canvas.drawRect(0f, 0f, w, h, checkerLightPaint)
           var row = 0
           var y = 0f
           while (y < h) {
@@ -194,7 +202,7 @@ class SceneRenderer(
             var x = 0f
             while (x < w) {
               if (col % 2 == 1) {
-                canvas.drawRect(x, y, min(w, x + tile), min(h, y + tile), dark)
+                canvas.drawRect(x, y, min(w, x + tile), min(h, y + tile), checkerDarkPaint)
               }
               col++
               x += tile
@@ -257,8 +265,8 @@ class SceneRenderer(
     val bottomY = topY + reflH
     val pad = max(40f, max(obj.effects.glow.blurRadius, obj.effects.shadow.blurRadius))
 
-    val layerRect = RectF(-hw - pad, topY - 4f, hw + pad, bottomY + 8f)
-    val layerId = canvas.saveLayer(layerRect, null)
+    scratchLayerRect.set(-hw - pad, topY - 4f, hw + pad, bottomY + 8f)
+    val layerId = canvas.saveLayer(scratchLayerRect, null)
     canvas.clipRect(-hw - pad, topY, hw + pad, bottomY)
 
     canvas.save()
@@ -310,19 +318,18 @@ class SceneRenderer(
           else -> null
         }
         if (bmp != null) {
-          val dstRect = RectF(-hw, -hh, hw, hh)
-          val boundPath = Path().apply {
-            if (obj.cornerRadius > 0f) addRoundRect(dstRect, obj.cornerRadius, obj.cornerRadius, Path.Direction.CW)
-            else addRect(dstRect, Path.Direction.CW)
-          }
+          scratchDstRect.set(-hw, -hh, hw, hh)
+          scratchPath.rewind()
+          if (obj.cornerRadius > 0f) scratchPath.addRoundRect(scratchDstRect, obj.cornerRadius, obj.cornerRadius, Path.Direction.CW)
+          else scratchPath.addRect(scratchDstRect, Path.Direction.CW)
           if (!suppressExtras) {
-            drawDropShadowAndGlowForPath(canvas, boundPath, obj.effects, alpha, isStrokeOnly = false, strokeWidth = 0f)
+            drawDropShadowAndGlowForPath(canvas, scratchPath, obj.effects, alpha, isStrokeOnly = false, strokeWidth = 0f)
           }
           val cl = obj.cropLeft.coerceIn(0f, 0.95f)
           val ct = obj.cropTop.coerceIn(0f, 0.95f)
           val cr = obj.cropRight.coerceIn(cl + 0.02f, 1f)
           val cb = obj.cropBottom.coerceIn(ct + 0.02f, 1f)
-          val srcRect = Rect(
+          scratchSrcRect.set(
             (cl * bmp.width).toInt(),
             (ct * bmp.height).toInt(),
             (cr * bmp.width).toInt(),
@@ -334,15 +341,15 @@ class SceneRenderer(
           paint.alpha = alpha
           if (obj.cornerRadius > 0f) {
             canvas.save()
-            canvas.clipPath(boundPath)
-            canvas.drawBitmap(bmp, srcRect, dstRect, paint)
+            canvas.clipPath(scratchPath)
+            canvas.drawBitmap(bmp, scratchSrcRect, scratchDstRect, paint)
             canvas.restore()
           } else {
-            canvas.drawBitmap(bmp, srcRect, dstRect, paint)
+            canvas.drawBitmap(bmp, scratchSrcRect, scratchDstRect, paint)
           }
           if (obj.strokeWidth > 0f) {
             configureStrokePaint(tr.strokeColor, obj.strokeWidth, obj.effects.outlineDashStyle, alpha)
-            canvas.drawRoundRect(dstRect, obj.cornerRadius, obj.cornerRadius, strokePaint)
+            canvas.drawRoundRect(scratchDstRect, obj.cornerRadius, obj.cornerRadius, strokePaint)
             strokePaint.pathEffect = null
           }
           paint.alpha = 255
@@ -358,22 +365,25 @@ class SceneRenderer(
         if (customFile != null) {
           val bmp = assetCache.getCustomStickerBitmap(customFile)
           if (bmp != null) {
-            val dstRect = RectF(-hw, -hh, hw, hh)
+            scratchDstRect.set(-hw, -hh, hw, hh)
             if (!suppressExtras) {
-              val boundPath = Path().apply { addRect(dstRect, Path.Direction.CW) }
-              drawDropShadowAndGlowForPath(canvas, boundPath, obj.effects, alpha, isStrokeOnly = false, strokeWidth = 0f)
+              scratchPath.rewind()
+              scratchPath.addRect(scratchDstRect, Path.Direction.CW)
+              drawDropShadowAndGlowForPath(canvas, scratchPath, obj.effects, alpha, isStrokeOnly = false, strokeWidth = 0f)
             }
             paint.reset()
             paint.isAntiAlias = true
             paint.isFilterBitmap = true
             paint.alpha = alpha
-            canvas.drawBitmap(bmp, null, dstRect, paint)
+            canvas.drawBitmap(bmp, null, scratchDstRect, paint)
             paint.alpha = 255
           }
         } else {
           if (!suppressExtras && (obj.effects.shadow.enabled || obj.effects.glow.enabled)) {
-            val boundPath = Path().apply { addOval(RectF(-hw * 0.85f, -hh * 0.85f, hw * 0.85f, hh * 0.85f), Path.Direction.CW) }
-            drawDropShadowAndGlowForPath(canvas, boundPath, obj.effects, alpha, isStrokeOnly = false, strokeWidth = 0f)
+            scratchPath.rewind()
+            scratchOvalRect.set(-hw * 0.85f, -hh * 0.85f, hw * 0.85f, hh * 0.85f)
+            scratchPath.addOval(scratchOvalRect, Path.Direction.CW)
+            drawDropShadowAndGlowForPath(canvas, scratchPath, obj.effects, alpha, isStrokeOnly = false, strokeWidth = 0f)
           }
           val pColor = applyAlpha(tr.fillColor, alpha)
           val aColor = applyAlpha(tr.strokeColor, alpha)
@@ -798,8 +808,8 @@ class SceneRenderer(
       paint.isAntiAlias = true
       paint.style = Paint.Style.FILL
       paint.color = applyAlpha(obj.textBgColor, alpha)
-      val bgRect = RectF(-hw, -hh, hw, hh)
-      canvas.drawRoundRect(bgRect, obj.textBgCornerRadius, obj.textBgCornerRadius, paint)
+      scratchDstRect.set(-hw, -hh, hw, hh)
+      canvas.drawRoundRect(scratchDstRect, obj.textBgCornerRadius, obj.textBgCornerRadius, paint)
     }
 
     val availWidth = max(32, (w - obj.textBgPadding * 2f).toInt())
@@ -809,23 +819,9 @@ class SceneRenderer(
       TextAlignOption.RIGHT -> Layout.Alignment.ALIGN_OPPOSITE
     }
 
-    val effectiveTextColor = if (tr.fillColor != obj.fillColor && obj.type == ObjectType.TEXT) {
-      tr.fillColor
-    } else {
-      obj.textColor
-    }
-
-    textPaint.reset()
-    textPaint.isAntiAlias = true
-    textPaint.typeface = typeface
-    textPaint.textSize = obj.fontSize.coerceIn(10f, 320f)
-    textPaint.color = applyAlpha(effectiveTextColor, alpha)
-    textPaint.letterSpacing = obj.letterSpacing
-
-    if (obj.effects.gradient.enabled && obj.effects.gradient.colors.size >= 2) {
-      textPaint.shader = buildShapeGradientShader(obj.effects.gradient, w, h, alpha)
-    }
-
+    val effectiveTextColor = tr.fillColor
+    val effectiveSize = obj.fontSize.coerceIn(10f, 320f)
+    val lineMult = obj.lineHeightMultiplier.coerceIn(0.7f, 2.5f)
     val shadowR = if (obj.effects.shadow.enabled) obj.effects.shadow.blurRadius else obj.shadowRadius
     val shadowOx = if (obj.effects.shadow.enabled) obj.effects.shadow.offsetX else obj.shadowOffsetX
     val shadowOy = if (obj.effects.shadow.enabled) obj.effects.shadow.offsetY else obj.shadowOffsetY
@@ -835,21 +831,37 @@ class SceneRenderer(
     } else {
       applyAlpha(obj.shadowColor, alpha)
     }
-    if (shadowR > 0f) {
-      textPaint.setShadowLayer(shadowR, shadowOx, shadowOy, shadowC)
-    } else if (obj.effects.glow.enabled) {
-      val ga = (obj.effects.glow.alpha * alpha).toInt().coerceIn(0, 255)
-      val gc = Color.argb(ga, Color.red(obj.effects.glow.color), Color.green(obj.effects.glow.color), Color.blue(obj.effects.glow.color))
-      textPaint.setShadowLayer(obj.effects.glow.blurRadius.coerceIn(2f, 48f), 0f, 0f, gc)
-    }
 
     val content = obj.text.ifEmpty { "Text" }
-    val fillLayout = StaticLayout.Builder
-      .obtain(content, 0, content.length, textPaint, availWidth)
-      .setAlignment(align)
-      .setLineSpacing(0f, obj.lineHeightMultiplier.coerceIn(0.7f, 2.5f))
-      .setIncludePad(false)
-      .build()
+    val gradSig = if (obj.effects.gradient.enabled) obj.effects.gradient.hashCode() else 0
+    val glowSig = if (obj.effects.glow.enabled) obj.effects.glow.hashCode() else 0
+    val fillKey = "fill|$content|${obj.fontId}|${obj.isBold}|${obj.isItalic}|$effectiveSize|${obj.letterSpacing}|$availWidth|$align|$lineMult|$effectiveTextColor|$alpha|$gradSig|$shadowR|$shadowOx|$shadowOy|$shadowC|$glowSig"
+
+    val fillLayout = staticLayoutCache.get(fillKey) ?: run {
+      val tp = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+        this.typeface = typeface
+        this.textSize = effectiveSize
+        this.color = applyAlpha(effectiveTextColor, alpha)
+        this.letterSpacing = obj.letterSpacing
+        if (obj.effects.gradient.enabled && obj.effects.gradient.colors.size >= 2) {
+          this.shader = buildShapeGradientShader(obj.effects.gradient, w, h, alpha)
+        }
+        if (shadowR > 0f) {
+          setShadowLayer(shadowR, shadowOx, shadowOy, shadowC)
+        } else if (obj.effects.glow.enabled) {
+          val ga = (obj.effects.glow.alpha * alpha).toInt().coerceIn(0, 255)
+          val gc = Color.argb(ga, Color.red(obj.effects.glow.color), Color.green(obj.effects.glow.color), Color.blue(obj.effects.glow.color))
+          setShadowLayer(obj.effects.glow.blurRadius.coerceIn(2f, 48f), 0f, 0f, gc)
+        }
+      }
+      StaticLayout.Builder
+        .obtain(content, 0, content.length, tp, availWidth)
+        .setAlignment(align)
+        .setLineSpacing(0f, lineMult)
+        .setIncludePad(false)
+        .build()
+        .also { staticLayoutCache.put(fillKey, it) }
+    }
 
     val offsetX = -availWidth / 2f
     val offsetY = -fillLayout.height / 2f
@@ -858,27 +870,31 @@ class SceneRenderer(
     canvas.translate(offsetX, offsetY)
 
     if (obj.textOutlineWidth > 0f) {
-      textStrokePaint.reset()
-      textStrokePaint.isAntiAlias = true
-      textStrokePaint.typeface = typeface
-      textStrokePaint.textSize = textPaint.textSize
-      textStrokePaint.letterSpacing = obj.letterSpacing
-      textStrokePaint.style = Paint.Style.STROKE
-      textStrokePaint.strokeWidth = obj.textOutlineWidth
-      textStrokePaint.strokeJoin = Paint.Join.ROUND
-      textStrokePaint.color = applyAlpha(obj.textOutlineColor, alpha)
-      val strokeLayout = StaticLayout.Builder
-        .obtain(content, 0, content.length, textStrokePaint, availWidth)
-        .setAlignment(align)
-        .setLineSpacing(0f, obj.lineHeightMultiplier.coerceIn(0.7f, 2.5f))
-        .setIncludePad(false)
-        .build()
+      val outlineColorAlpha = applyAlpha(obj.textOutlineColor, alpha)
+      val strokeKey = "stroke|$content|${obj.fontId}|${obj.isBold}|${obj.isItalic}|$effectiveSize|${obj.letterSpacing}|$availWidth|$align|$lineMult|${obj.textOutlineWidth}|$outlineColorAlpha"
+      val strokeLayout = staticLayoutCache.get(strokeKey) ?: run {
+        val sp = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+          this.typeface = typeface
+          this.textSize = effectiveSize
+          this.letterSpacing = obj.letterSpacing
+          this.style = Paint.Style.STROKE
+          this.strokeWidth = obj.textOutlineWidth
+          this.strokeJoin = Paint.Join.ROUND
+          this.color = outlineColorAlpha
+        }
+        StaticLayout.Builder
+          .obtain(content, 0, content.length, sp, availWidth)
+          .setAlignment(align)
+          .setLineSpacing(0f, lineMult)
+          .setIncludePad(false)
+          .build()
+          .also { staticLayoutCache.put(strokeKey, it) }
+      }
       strokeLayout.draw(canvas)
     }
 
     fillLayout.draw(canvas)
     canvas.restore()
-    textPaint.shader = null
   }
 
   private fun applyAlpha(color: Int, alpha: Int): Int {

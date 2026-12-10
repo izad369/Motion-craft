@@ -50,6 +50,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -58,6 +59,8 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -67,6 +70,7 @@ import androidx.compose.foundation.layout.offset
 import com.example.engine.AnimationEvaluator
 import com.example.engine.EvaluatedTransform
 import com.example.engine.SceneRenderer
+import com.example.i18n.LocalAppStrings
 import com.example.model.ObjectType
 import com.example.model.SceneObject
 import com.example.model.SceneProject
@@ -106,7 +110,8 @@ fun InteractiveCanvas(
   onSelectObject: (String?, Boolean) -> Unit,
   onUpdateObjectDuringDrag: (String, (SceneObject) -> SceneObject) -> Unit,
   onCommitUndoSnapshot: (SceneProject) -> Unit,
-  onCaptureRecordingGesture: (x: Float?, y: Float?, rot: Float?, sx: Float?, sy: Float?, op: Float?) -> Unit,
+  onCaptureRecordingGesture: (x: Float?, y: Float?, width: Float?, height: Float?, rotation: Float?, scaleX: Float?, scaleY: Float?, opacity: Float?) -> Unit,
+  onPausePlayback: () -> Unit,
   onPanCanvas: (Float, Float) -> Unit,
   onZoomCanvas: (Float) -> Unit,
   onAddCustomPathPoint: (Float, Float) -> Unit,
@@ -122,8 +127,10 @@ fun InteractiveCanvas(
   onToggleCropMode: () -> Unit,
   onDuplicateSelected: () -> Unit,
   onDeleteSelected: () -> Unit,
+  onReportBounds: (TutorialTarget, Rect) -> Unit = { _, _ -> },
   modifier: Modifier = Modifier,
 ) {
+  val strings = LocalAppStrings.current
   val latestState by rememberUpdatedState(state)
   var snapGuideX by remember { mutableStateOf<Float?>(null) }
   var snapGuideY by remember { mutableStateOf<Float?>(null) }
@@ -133,7 +140,8 @@ fun InteractiveCanvas(
     modifier = modifier
       .fillMaxSize()
       .background(MaterialTheme.colorScheme.background)
-      .clipToBounds(),
+      .clipToBounds()
+      .onGloballyPositioned { coords -> onReportBounds(TutorialTarget.CANVAS, coords.boundsInRoot()) },
   ) {
     val boxW = with(density) { maxWidth.toPx() }
     val boxH = with(density) { maxHeight.toPx() }
@@ -150,7 +158,7 @@ fun InteractiveCanvas(
     val originX = (boxW - sceneScreenW) / 2f + state.canvasPanX
     val originY = (boxH - sceneScreenH) / 2f + state.canvasPanY
 
-    // Build effective project for live rendering (overlays liveRecordingTransform during motion capture)
+    // Build effective project for live rendering (overlays liveRecordingTransform including colors during motion capture)
     val effectiveProject = remember(state.project, state.recordingState, state.recordingObjectId, state.liveRecordingTransform) {
       val recId = state.recordingObjectId
       val liveTr = state.liveRecordingTransform
@@ -167,6 +175,9 @@ fun InteractiveCanvas(
                 scaleX = liveTr.scaleX,
                 scaleY = liveTr.scaleY,
                 opacity = liveTr.opacity,
+                fillColor = if (o.type == ObjectType.TEXT) o.fillColor else liveTr.fillColor,
+                textColor = if (o.type == ObjectType.TEXT) liveTr.fillColor else o.textColor,
+                strokeColor = liveTr.strokeColor,
                 track = o.track.copy(keyframes = emptyList()),
               )
             } else o
@@ -247,20 +258,21 @@ fun InteractiveCanvas(
               }
             }
 
-            // Detect handle hit first on selected object
+            // Detect handle hit first on selected object (allowed during IDLE and RECORDING)
             var handleMode = DragHandleMode.NONE
             var targetObjId: String? = null
-            if (selObj != null && selTr != null && !selObj.locked && st0.recordingState == RecordingState.IDLE) {
+            if (selObj != null && selTr != null && !selObj.locked && st0.recordingState != RecordingState.PAUSED) {
               val hitHandle = hitTestHandles(
                 screenPt = downScreen,
                 tr = selTr,
                 originX = curOriginX,
                 originY = curOriginY,
                 scale = curScale,
-                isCropMode = st0.canvasToolMode == CanvasToolMode.CROP && (selObj.type == ObjectType.IMAGE || selObj.type == ObjectType.GIF),
+                isCropMode = st0.recordingState == RecordingState.IDLE && st0.canvasToolMode == CanvasToolMode.CROP && (selObj.type == ObjectType.IMAGE || selObj.type == ObjectType.GIF),
                 handleRadiusPx = with(density) { 20.dp.toPx() },
               )
               if (hitHandle != DragHandleMode.NONE) {
+                if (st0.isPlaying) onPausePlayback()
                 handleMode = hitHandle
                 targetObjId = selObj.id
               }
@@ -276,6 +288,7 @@ fun InteractiveCanvas(
                 byId = curById,
               )
               if (hitObj != null) {
+                if (st0.isPlaying) onPausePlayback()
                 if (st0.recordingState == RecordingState.IDLE && hitObj.id !in st0.selectedObjectIds) {
                   onSelectObject(hitObj.id, st0.multiSelectMode)
                 }
@@ -284,6 +297,7 @@ fun InteractiveCanvas(
                   targetObjId = if (st0.recordingState != RecordingState.IDLE) st0.recordingObjectId else hitObj.id
                 }
               } else if (st0.recordingState == RecordingState.IDLE) {
+                if (st0.isPlaying) onPausePlayback()
                 onSelectObject(null, false)
                 handleMode = DragHandleMode.PAN_CANVAS
               } else {
@@ -367,6 +381,8 @@ fun InteractiveCanvas(
                     onCaptureRecordingGesture(
                       newX,
                       newY,
+                      null,
+                      null,
                       if (pressedCount >= 2) startEval.rotation + accumRot else null,
                       if (pressedCount >= 2) startEval.scaleX * accumScale else null,
                       if (pressedCount >= 2) startEval.scaleY * accumScale else null,
@@ -416,7 +432,11 @@ fun InteractiveCanvas(
                   val centerScreen = Offset(lOriginX + startEval.x * lScale, lOriginY + startEval.y * lScale)
                   val angleDeg = (atan2(posScreen.y - centerScreen.y, posScreen.x - centerScreen.x) * 180.0 / PI).toFloat() + 90f
                   val snappedAngle = if (abs(angleDeg % 45f) < 3f) (angleDeg / 45f).roundToInt() * 45f else angleDeg
-                  onUpdateObjectDuringDrag(startObj.id) { it.copy(rotation = snappedAngle) }
+                  if (latest.recordingState == RecordingState.RECORDING) {
+                    onCaptureRecordingGesture(null, null, null, null, snappedAngle, null, null, null)
+                  } else if (latest.recordingState == RecordingState.IDLE) {
+                    onUpdateObjectDuringDrag(startObj.id) { it.copy(rotation = snappedAngle) }
+                  }
                 }
 
                 DragHandleMode.RESIZE_TL, DragHandleMode.RESIZE_TR, DragHandleMode.RESIZE_BL, DragHandleMode.RESIZE_BR,
@@ -431,7 +451,11 @@ fun InteractiveCanvas(
                     DragHandleMode.RESIZE_L, DragHandleMode.RESIZE_R -> startEval.height
                     else -> max(24f, abs(local.y) * 2f / max(0.1f, startEval.scaleY))
                   }
-                  onUpdateObjectDuringDrag(startObj.id) { it.copy(width = newW, height = newH) }
+                  if (latest.recordingState == RecordingState.RECORDING) {
+                    onCaptureRecordingGesture(null, null, newW, newH, null, null, null, null)
+                  } else if (latest.recordingState == RecordingState.IDLE) {
+                    onUpdateObjectDuringDrag(startObj.id) { it.copy(width = newW, height = newH) }
+                  }
                 }
 
                 DragHandleMode.CROP_L, DragHandleMode.CROP_R, DragHandleMode.CROP_T, DragHandleMode.CROP_B -> {
@@ -578,9 +602,9 @@ fun InteractiveCanvas(
         drawPath(draftPath, color = StudioCyan, style = Stroke(width = 3f))
       }
 
-      // Selection gizmo & handles
-      if (selectedObj != null && selectedEval != null && state.recordingState == RecordingState.IDLE && !state.isPlaying) {
-        val isCrop = state.canvasToolMode == CanvasToolMode.CROP && (selectedObj.type == ObjectType.IMAGE || selectedObj.type == ObjectType.GIF)
+      // Selection gizmo & handles (visible during IDLE and active RECORDING)
+      if (selectedObj != null && selectedEval != null && state.recordingState != RecordingState.PAUSED && !state.isPlaying) {
+        val isCrop = state.recordingState == RecordingState.IDLE && state.canvasToolMode == CanvasToolMode.CROP && (selectedObj.type == ObjectType.IMAGE || selectedObj.type == ObjectType.GIF)
         drawSelectionGizmo(
           tr = selectedEval,
           originX = originX,
@@ -617,21 +641,21 @@ fun InteractiveCanvas(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-          QuickActionChip(icon = Icons.Default.FiberManualRecord, tint = StudioRecordRed, desc = "Record Motion", onClick = onStartRecording)
-          QuickActionChip(icon = Icons.Default.Diamond, tint = StudioKeyframeAmber, desc = "Add Keyframe", onClick = onAddKeyframe)
+          QuickActionChip(icon = Icons.Default.FiberManualRecord, tint = StudioRecordRed, desc = strings.recordMotionBtn, onClick = onStartRecording)
+          QuickActionChip(icon = Icons.Default.Diamond, tint = StudioKeyframeAmber, desc = strings.addKeyframeShort, onClick = onAddKeyframe)
           if (selectedObj.type == ObjectType.TEXT) {
-            QuickActionChip(icon = Icons.Default.Edit, tint = MaterialTheme.colorScheme.primary, desc = "Edit Text", onClick = onEditSelectedText)
+            QuickActionChip(icon = Icons.Default.Edit, tint = MaterialTheme.colorScheme.primary, desc = strings.editTextTitle, onClick = onEditSelectedText)
           }
           if (selectedObj.type == ObjectType.IMAGE || selectedObj.type == ObjectType.GIF) {
             QuickActionChip(
               icon = Icons.Default.Crop,
               tint = if (state.canvasToolMode == CanvasToolMode.CROP) StudioCyan else MaterialTheme.colorScheme.onSurface,
-              desc = "Crop Image",
+              desc = strings.cropOnCanvas,
               onClick = onToggleCropMode,
             )
           }
-          QuickActionChip(icon = Icons.Default.ContentCopy, tint = MaterialTheme.colorScheme.onSurface, desc = "Duplicate", onClick = onDuplicateSelected)
-          QuickActionChip(icon = Icons.Default.Delete, tint = MaterialTheme.colorScheme.error, desc = "Delete", onClick = onDeleteSelected)
+          QuickActionChip(icon = Icons.Default.ContentCopy, tint = MaterialTheme.colorScheme.onSurface, desc = strings.duplicate, onClick = onDuplicateSelected)
+          QuickActionChip(icon = Icons.Default.Delete, tint = MaterialTheme.colorScheme.error, desc = strings.delete, onClick = onDeleteSelected)
         }
       }
     }
@@ -658,7 +682,7 @@ fun InteractiveCanvas(
         ) {
           Box(modifier = Modifier.size(11.dp).clip(CircleShape).background(StudioRecordRed))
           Text(
-            text = if (state.recordingState == RecordingState.PAUSED) "REC PAUSED" else "RECORDING MOTION",
+            text = if (state.recordingState == RecordingState.PAUSED) strings.recPausedBanner else strings.recordingMotionBanner,
             color = Color.White,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Bold,
@@ -670,18 +694,18 @@ fun InteractiveCanvas(
             fontWeight = FontWeight.Bold,
           )
           Text(
-            text = "• Drag / Pinch / Rotate on canvas",
+            text = strings.recordingDragHint,
             color = Color.White.copy(alpha = 0.78f),
             style = MaterialTheme.typography.bodySmall,
           )
           Spacer(Modifier.width(4.dp))
           if (state.recordingState == RecordingState.RECORDING) {
-            HudBtn(Icons.Default.Pause, "Pause", Color(0xFF334155), onPauseRecording)
+            HudBtn(Icons.Default.Pause, strings.pauseBtn, Color(0xFF334155), onPauseRecording)
           } else {
-            HudBtn(Icons.Default.PlayArrow, "Resume", Color(0xFF22C55E), onResumeRecording)
+            HudBtn(Icons.Default.PlayArrow, strings.resumeBtn, Color(0xFF22C55E), onResumeRecording)
           }
-          HudBtn(Icons.Default.Stop, "Stop", StudioRecordRed, onStopRecording)
-          HudBtn(Icons.Default.Close, "Cancel", Color(0xFF475569), onCancelRecording)
+          HudBtn(Icons.Default.Stop, strings.stopBtn, StudioRecordRed, onStopRecording)
+          HudBtn(Icons.Default.Close, strings.cancel, Color(0xFF475569), onCancelRecording)
         }
       }
     }
@@ -704,10 +728,10 @@ fun InteractiveCanvas(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-          Text("Tap canvas to place vertices (${state.customPathDraft.size})", style = MaterialTheme.typography.labelMedium)
-          HudTextBtn("Close Shape", true) { onFinishCustomPath(true) }
-          HudTextBtn("Open Line", false) { onFinishCustomPath(false) }
-          HudBtn(Icons.Default.Close, "Cancel", MaterialTheme.colorScheme.surfaceVariant, onCancelCustomPath)
+          Text("${strings.drawPathTapHint} (${state.customPathDraft.size})", style = MaterialTheme.typography.labelMedium)
+          HudTextBtn(strings.closeShapeBtn, true) { onFinishCustomPath(true) }
+          HudTextBtn(strings.openLineBtn, false) { onFinishCustomPath(false) }
+          HudBtn(Icons.Default.Close, strings.cancel, MaterialTheme.colorScheme.surfaceVariant, onCancelCustomPath)
         }
       }
     }

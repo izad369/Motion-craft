@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.i18n.LocalAppStrings
 import com.example.model.ObjectType
 import com.example.model.OutlineDashStyle
 import com.example.model.SceneObject
@@ -46,10 +47,11 @@ fun ObjectVisibilitySection(
   onAppearAtPlayhead: (String) -> Unit,
   onDisappearAtPlayhead: (String) -> Unit,
 ) {
+  val strings = LocalAppStrings.current
   val effEnd = obj.effectiveEndTimeMs(projectDurationMs)
   val isFullEnd = obj.endTimeMs == null
 
-  SectionHeader("Timeline Visibility")
+  SectionHeader(strings.timelineVisibilityHeader)
   Surface(
     shape = RoundedCornerShape(10.dp),
     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
@@ -57,7 +59,7 @@ fun ObjectVisibilitySection(
   ) {
     Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
       EffectSlider(
-        label = "Appear At (Start)",
+        label = strings.appearAtStart,
         value = obj.startTimeMs.toFloat(),
         range = 0f..max(200f, (effEnd - 150L).toFloat()),
         valueText = formatTimeMs(obj.startTimeMs),
@@ -66,7 +68,7 @@ fun ObjectVisibilitySection(
       }
 
       Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        Text("Visible Until Project End", style = MaterialTheme.typography.bodySmall)
+        Text(strings.visibleUntilEnd, style = MaterialTheme.typography.bodySmall)
         Switch(
           checked = isFullEnd,
           onCheckedChange = { full ->
@@ -77,7 +79,7 @@ fun ObjectVisibilitySection(
 
       if (!isFullEnd) {
         EffectSlider(
-          label = "Disappear At (End)",
+          label = strings.disappearAtEnd,
           value = effEnd.toFloat(),
           range = (obj.startTimeMs + 150L).toFloat()..projectDurationMs.toFloat().coerceAtLeast(obj.startTimeMs + 200f),
           valueText = formatTimeMs(effEnd),
@@ -88,10 +90,10 @@ fun ObjectVisibilitySection(
 
       Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
         OutlinedButton(onClick = { onAppearAtPlayhead(obj.id) }, modifier = Modifier.weight(1f)) {
-          Text("Start @ ${formatTimeMs(currentTimeMs).take(5)}", style = MaterialTheme.typography.labelSmall)
+          Text("${strings.startAtPlayhead} ${formatTimeMs(currentTimeMs).take(5)}", style = MaterialTheme.typography.labelSmall)
         }
         OutlinedButton(onClick = { onDisappearAtPlayhead(obj.id) }, modifier = Modifier.weight(1f)) {
-          Text("End @ ${formatTimeMs(currentTimeMs).take(5)}", style = MaterialTheme.typography.labelSmall)
+          Text("${strings.endAtPlayhead} ${formatTimeMs(currentTimeMs).take(5)}", style = MaterialTheme.typography.labelSmall)
         }
       }
     }
@@ -105,19 +107,20 @@ fun VisualEffectsSection(
   onUpdate: (Boolean, (SceneObject) -> SceneObject) -> Unit,
   onOpenColorPicker: (String, Int, (Int) -> Unit) -> Unit,
 ) {
+  val strings = LocalAppStrings.current
   val fx = obj.effects
   HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-  SectionHeader("Visual Shape Effects")
+  SectionHeader(strings.visualEffectsHeader)
 
   // Outline Style (Solid / Dashed / Dotted) for Shape or Image
   if (obj.type == ObjectType.SHAPE || obj.type == ObjectType.IMAGE || obj.type == ObjectType.GIF) {
-    Text("Outline Style", style = MaterialTheme.typography.labelSmall)
+    Text(strings.outlineStyle, style = MaterialTheme.typography.labelSmall)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
       OutlineDashStyle.entries.forEach { st ->
         FilterChip(
           selected = fx.outlineDashStyle == st,
           onClick = { onUpdate(true) { it.copy(effects = it.effects.copy(outlineDashStyle = st)) } },
-          label = { Text(st.label, style = MaterialTheme.typography.labelSmall) },
+          label = { Text(strings.dashStyleLabels[st] ?: st.label, style = MaterialTheme.typography.labelSmall) },
         )
       }
     }
@@ -126,7 +129,7 @@ fun VisualEffectsSection(
   // 1. Multi-Color Gradient Fill (Shapes & Text)
   if (obj.type == ObjectType.SHAPE || obj.type == ObjectType.TEXT) {
     EffectCard(
-      title = "Multi-Color Gradient",
+      title = strings.multiColorGradient,
       enabled = fx.gradient.enabled,
       onToggle = { en ->
         onUpdate(true) { it.copy(effects = it.effects.copy(gradient = it.effects.gradient.copy(enabled = en))) }
@@ -138,12 +141,12 @@ fun VisualEffectsSection(
         FilterChip(
           selected = !fx.gradient.isRadial,
           onClick = { onUpdate(true) { it.copy(effects = it.effects.copy(gradient = it.effects.gradient.copy(isRadial = false))) } },
-          label = { Text("Linear", style = MaterialTheme.typography.labelSmall) },
+          label = { Text(strings.linearLabel, style = MaterialTheme.typography.labelSmall) },
         )
         FilterChip(
           selected = fx.gradient.isRadial,
           onClick = { onUpdate(true) { it.copy(effects = it.effects.copy(gradient = it.effects.gradient.copy(isRadial = true))) } },
-          label = { Text("Radial", style = MaterialTheme.typography.labelSmall) },
+          label = { Text(strings.radialLabel, style = MaterialTheme.typography.labelSmall) },
         )
         FilterChip(
           selected = hasThirdStop,
@@ -154,16 +157,16 @@ fun VisualEffectsSection(
               it.copy(effects = it.effects.copy(gradient = it.effects.gradient.copy(colors = nextColors, stops = nextStops)))
             }
           },
-          label = { Text(if (hasThirdStop) "3 Stops" else "2 Stops", style = MaterialTheme.typography.labelSmall) },
+          label = { Text(if (hasThirdStop) strings.threeStops else strings.twoStops, style = MaterialTheme.typography.labelSmall) },
         )
       }
       if (!fx.gradient.isRadial) {
-        EffectSlider("Angle", fx.gradient.angleDeg, 0f..360f, "${fx.gradient.angleDeg.roundToInt()}°") { ang ->
+        EffectSlider(strings.angleLabel, fx.gradient.angleDeg, 0f..360f, "${fx.gradient.angleDeg.roundToInt()}°") { ang ->
           onUpdate(false) { it.copy(effects = it.effects.copy(gradient = it.effects.gradient.copy(angleDeg = ang))) }
         }
       }
       colors.forEachIndexed { idx, col ->
-        Text("Stop ${idx + 1}", style = MaterialTheme.typography.labelSmall)
+        Text("${strings.stopPrefix} ${idx + 1}", style = MaterialTheme.typography.labelSmall)
         ColorSwatchRow(
           selectedColor = col,
           onSelectColor = { c ->
@@ -173,7 +176,7 @@ fun VisualEffectsSection(
             }
           },
           onOpenCustomPicker = {
-            onOpenColorPicker("Gradient Stop ${idx + 1}", col) { c ->
+            onOpenColorPicker("${strings.stopPrefix} ${idx + 1}", col) { c ->
               onUpdate(true) {
                 val updated = colors.toMutableList().apply { set(idx, c) }
                 it.copy(effects = it.effects.copy(gradient = it.effects.gradient.copy(colors = updated)))
@@ -188,22 +191,22 @@ fun VisualEffectsSection(
   // 2. Bevel (3D raised edge)
   if (obj.type == ObjectType.SHAPE) {
     EffectCard(
-      title = "Bevel (3D Emboss)",
+      title = strings.bevelTitle,
       enabled = fx.bevel.enabled,
       onToggle = { en ->
         onUpdate(true) { it.copy(effects = it.effects.copy(bevel = it.effects.bevel.copy(enabled = en))) }
       },
     ) {
-      EffectSlider("Depth", fx.bevel.depth, 2f..32f, "${fx.bevel.depth.roundToInt()} px") { v ->
+      EffectSlider(strings.depthLabel, fx.bevel.depth, 2f..32f, "${fx.bevel.depth.roundToInt()} px") { v ->
         onUpdate(false) { it.copy(effects = it.effects.copy(bevel = it.effects.bevel.copy(depth = v))) }
       }
-      EffectSlider("Light Direction", fx.bevel.lightAngleDeg, 0f..360f, "${fx.bevel.lightAngleDeg.roundToInt()}°") { v ->
+      EffectSlider(strings.lightDirection, fx.bevel.lightAngleDeg, 0f..360f, "${fx.bevel.lightAngleDeg.roundToInt()}°") { v ->
         onUpdate(false) { it.copy(effects = it.effects.copy(bevel = it.effects.bevel.copy(lightAngleDeg = v))) }
       }
-      EffectSlider("Highlight", fx.bevel.highlightIntensity, 0f..1f, "${(fx.bevel.highlightIntensity * 100).roundToInt()}%") { v ->
+      EffectSlider(strings.highlightLabel, fx.bevel.highlightIntensity, 0f..1f, "${(fx.bevel.highlightIntensity * 100).roundToInt()}%") { v ->
         onUpdate(false) { it.copy(effects = it.effects.copy(bevel = it.effects.bevel.copy(highlightIntensity = v))) }
       }
-      EffectSlider("Shadow", fx.bevel.shadowIntensity, 0f..1f, "${(fx.bevel.shadowIntensity * 100).roundToInt()}%") { v ->
+      EffectSlider(strings.shadowLabel, fx.bevel.shadowIntensity, 0f..1f, "${(fx.bevel.shadowIntensity * 100).roundToInt()}%") { v ->
         onUpdate(false) { it.copy(effects = it.effects.copy(bevel = it.effects.bevel.copy(shadowIntensity = v))) }
       }
     }
@@ -211,80 +214,80 @@ fun VisualEffectsSection(
 
   // 3. Glow Effect
   EffectCard(
-    title = "Glow",
+    title = strings.glowTitle,
     enabled = fx.glow.enabled,
     onToggle = { en ->
       onUpdate(true) { it.copy(effects = it.effects.copy(glow = it.effects.glow.copy(enabled = en))) }
     },
   ) {
-    Text("Glow Color", style = MaterialTheme.typography.labelSmall)
+    Text(strings.glowColor, style = MaterialTheme.typography.labelSmall)
     ColorSwatchRow(
       selectedColor = fx.glow.color,
       onSelectColor = { c -> onUpdate(true) { it.copy(effects = it.effects.copy(glow = it.effects.glow.copy(color = c))) } },
       onOpenCustomPicker = {
-        onOpenColorPicker("Glow Color", fx.glow.color) { c ->
+        onOpenColorPicker(strings.glowColor, fx.glow.color) { c ->
           onUpdate(true) { it.copy(effects = it.effects.copy(glow = it.effects.glow.copy(color = c))) }
         }
       },
     )
-    EffectSlider("Radius", fx.glow.blurRadius, 2f..72f, "${fx.glow.blurRadius.roundToInt()} px") { v ->
+    EffectSlider(strings.radiusLabel, fx.glow.blurRadius, 2f..72f, "${fx.glow.blurRadius.roundToInt()} px") { v ->
       onUpdate(false) { it.copy(effects = it.effects.copy(glow = it.effects.glow.copy(blurRadius = v))) }
     }
-    EffectSlider("Intensity", fx.glow.intensity, 0.1f..1.5f, "${(fx.glow.intensity * 100).roundToInt()}%") { v ->
+    EffectSlider(strings.intensityLabel, fx.glow.intensity, 0.1f..1.5f, "${(fx.glow.intensity * 100).roundToInt()}%") { v ->
       onUpdate(false) { it.copy(effects = it.effects.copy(glow = it.effects.glow.copy(intensity = v))) }
     }
-    EffectSlider("Transparency", 1f - fx.glow.alpha, 0f..0.95f, "${((1f - fx.glow.alpha) * 100).roundToInt()}%") { v ->
+    EffectSlider(strings.transparencyLabel, 1f - fx.glow.alpha, 0f..0.95f, "${((1f - fx.glow.alpha) * 100).roundToInt()}%") { v ->
       onUpdate(false) { it.copy(effects = it.effects.copy(glow = it.effects.glow.copy(alpha = (1f - v).coerceIn(0.05f, 1f)))) }
     }
   }
 
   // 4. Drop Shadow
   EffectCard(
-    title = "Drop Shadow",
+    title = strings.dropShadow,
     enabled = fx.shadow.enabled,
     onToggle = { en ->
       onUpdate(true) { it.copy(effects = it.effects.copy(shadow = it.effects.shadow.copy(enabled = en))) }
     },
   ) {
-    Text("Shadow Color", style = MaterialTheme.typography.labelSmall)
+    Text(strings.shadowLabel, style = MaterialTheme.typography.labelSmall)
     ColorSwatchRow(
       selectedColor = fx.shadow.color,
       onSelectColor = { c -> onUpdate(true) { it.copy(effects = it.effects.copy(shadow = it.effects.shadow.copy(color = c))) } },
       onOpenCustomPicker = {
-        onOpenColorPicker("Shadow Color", fx.shadow.color) { c ->
+        onOpenColorPicker(strings.shadowLabel, fx.shadow.color) { c ->
           onUpdate(true) { it.copy(effects = it.effects.copy(shadow = it.effects.shadow.copy(color = c))) }
         }
       },
     )
-    EffectSlider("Blur Radius", fx.shadow.blurRadius, 0f..60f, "${fx.shadow.blurRadius.roundToInt()} px") { v ->
+    EffectSlider(strings.blurRadius, fx.shadow.blurRadius, 0f..60f, "${fx.shadow.blurRadius.roundToInt()} px") { v ->
       onUpdate(false) { it.copy(effects = it.effects.copy(shadow = it.effects.shadow.copy(blurRadius = v))) }
     }
-    EffectSlider("Offset X", fx.shadow.offsetX, -60f..60f, "${fx.shadow.offsetX.roundToInt()} px") { v ->
+    EffectSlider(strings.offsetX, fx.shadow.offsetX, -60f..60f, "${fx.shadow.offsetX.roundToInt()} px") { v ->
       onUpdate(false) { it.copy(effects = it.effects.copy(shadow = it.effects.shadow.copy(offsetX = v))) }
     }
-    EffectSlider("Offset Y", fx.shadow.offsetY, -60f..60f, "${fx.shadow.offsetY.roundToInt()} px") { v ->
+    EffectSlider(strings.offsetY, fx.shadow.offsetY, -60f..60f, "${fx.shadow.offsetY.roundToInt()} px") { v ->
       onUpdate(false) { it.copy(effects = it.effects.copy(shadow = it.effects.shadow.copy(offsetY = v))) }
     }
-    EffectSlider("Opacity", fx.shadow.alpha, 0.05f..1f, "${(fx.shadow.alpha * 100).roundToInt()}%") { v ->
+    EffectSlider(strings.opacityLabel, fx.shadow.alpha, 0.05f..1f, "${(fx.shadow.alpha * 100).roundToInt()}%") { v ->
       onUpdate(false) { it.copy(effects = it.effects.copy(shadow = it.effects.shadow.copy(alpha = v))) }
     }
   }
 
   // 5. Reflection
   EffectCard(
-    title = "Floor Reflection",
+    title = strings.floorReflection,
     enabled = fx.reflection.enabled,
     onToggle = { en ->
       onUpdate(true) { it.copy(effects = it.effects.copy(reflection = it.effects.reflection.copy(enabled = en))) }
     },
   ) {
-    EffectSlider("Opacity", fx.reflection.alpha, 0.05f..0.85f, "${(fx.reflection.alpha * 100).roundToInt()}%") { v ->
+    EffectSlider(strings.opacityLabel, fx.reflection.alpha, 0.05f..0.85f, "${(fx.reflection.alpha * 100).roundToInt()}%") { v ->
       onUpdate(false) { it.copy(effects = it.effects.copy(reflection = it.effects.reflection.copy(alpha = v))) }
     }
-    EffectSlider("Gap", fx.reflection.gapPx, 0f..48f, "${fx.reflection.gapPx.roundToInt()} px") { v ->
+    EffectSlider(strings.gapLabel, fx.reflection.gapPx, 0f..48f, "${fx.reflection.gapPx.roundToInt()} px") { v ->
       onUpdate(false) { it.copy(effects = it.effects.copy(reflection = it.effects.reflection.copy(gapPx = v))) }
     }
-    EffectSlider("Length", fx.reflection.heightRatio, 0.15f..1f, "${(fx.reflection.heightRatio * 100).roundToInt()}%") { v ->
+    EffectSlider(strings.lengthLabel, fx.reflection.heightRatio, 0.15f..1f, "${(fx.reflection.heightRatio * 100).roundToInt()}%") { v ->
       onUpdate(false) { it.copy(effects = it.effects.copy(reflection = it.effects.reflection.copy(heightRatio = v))) }
     }
   }

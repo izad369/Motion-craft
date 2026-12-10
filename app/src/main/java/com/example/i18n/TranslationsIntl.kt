@@ -1,0 +1,1045 @@
+package com.example.i18n
+
+import com.example.model.AnimationPreset
+import com.example.viewmodel.InspectorTab
+
+val SpanishStrings = appStrings {
+  languageCode = "es"
+  save = "Guardar"
+  cancel = "Cancelar"
+  close = "Cerrar"
+  done = "Listo"
+  apply = "Aplicar"
+  setLabel = "Fijar"
+  reset = "Restablecer"
+  rename = "Renombrar"
+  duplicate = "Duplicar"
+  delete = "Eliminar"
+  clear = "Limpiar"
+  change = "Cambiar"
+  custom = "Personalizado"
+  undo = "Deshacer"
+  redo = "Rehacer"
+  projectsHubMenu = "Proyectos (Nuevo / Abrir / Recientes)"
+  saveProject = "Guardar proyecto"
+  saveAsCopy = "Guardar copia..."
+  renameProject = "Renombrar proyecto..."
+  duplicateProject = "Duplicar proyecto"
+  exportMcnMenu = "Exportar proyecto (.mcn)..."
+  importMcnMenu = "Importar proyecto (.mcn)..."
+  languageSettingsMenu = "Idioma y ajustes"
+  replayTutorialMenu = "Tutorial interactivo"
+  imageBtn = "Imagen"
+  gifBtn = "GIF"
+  textBtn = "Texto"
+  shapeBtn = "Forma"
+  stickerBtn = "Sticker"
+  audioBtn = "Audio"
+  drawBtn = "Dibujar"
+  alignBtn = "Alinear"
+  alignLeft = "Alinear a la izquierda"
+  centerHorizontally = "Centrar horizontalmente"
+  alignRight = "Alinear a la derecha"
+  alignTop = "Alinear arriba"
+  centerVertically = "Centrar verticalmente"
+  alignBottom = "Alinear abajo"
+  distributeH = "Distribuir horizontalmente (3+)"
+  distributeV = "Distribuir verticalmente (3+)"
+  showGrid = "Mostrar cuadrícula"
+  snapToGrid = "Ajustar a la cuadrícula"
+  smartGuides = "Guías inteligentes"
+  panCanvasDesc = "Mover lienzo"
+  multiSelectDesc = "Selección múltiple"
+  toggleGridDesc = "Alternar cuadrícula"
+  zoomOutDesc = "Alejar"
+  zoomInDesc = "Acercar"
+  recordBtn = "GRABAR"
+  stopBtn = "PARAR"
+  playBtn = "Reproducir"
+  pauseBtn = "Pausar"
+  exportBtn = "Exportar"
+  exportMp4Menu = "Exportar video MP4"
+  exportGifMenu = "Exportar GIF animado"
+  toggleLayersDesc = "Mostrar/Ocultar capas"
+  toggleInspectorDesc = "Mostrar/Ocultar inspector"
+  toggleTimelineDesc = "Mostrar/Ocultar línea de tiempo"
+  switchThemeDesc = "Cambiar tema"
+  layersTitle = "Capas"
+  multiShort = "Multi"
+  groupShort = "Agrupar"
+  ungroupShort = "Desagrupar"
+  noLayersTitle = "Sin capas aún"
+  noLayersSubtitle = "Agrega una imagen, GIF, texto, forma o sticker desde la barra superior."
+  addTextLayer = "Agregar capa de texto"
+  addShapeLayer = "Agregar capa de forma"
+  addStickerLayer = "Agregar capa de sticker"
+  recordedBadge = "Grabado"
+  kfShort = "KF"
+  bringForward = "Traer adelante"
+  sendBackward = "Enviar atrás"
+  bringToFront = "Traer al frente"
+  sendToBack = "Enviar al fondo"
+  renameLayerTitle = "Renombrar capa"
+  layerNameLabel = "Nombre de capa"
+  tabProperties = "Propiedades"
+  tabAnimate = "Animar"
+  tabScene = "Escena"
+  selectObjectHint = "Selecciona un objeto en el lienzo o en Capas para editar sus propiedades."
+  selectAnimateHint = "Selecciona un objeto para editar fotogramas clave, preajustes y movimiento."
+  transformHeader = "Transformar"
+  positionX = "Posición X"
+  positionY = "Posición Y"
+  widthLabel = "Ancho"
+  heightLabel = "Alto"
+  rotationLabel = "Rotación"
+  scaleLabel = "Escala"
+  opacityLabel = "Opacidad"
+  flipH = "Voltear H"
+  flipV = "Voltear V"
+  timelineVisibilityHeader = "Visibilidad en línea de tiempo"
+  appearAtStart = "Aparece en (Inicio)"
+  visibleUntilEnd = "Visible hasta el final"
+  disappearAtEnd = "Desaparece en (Fin)"
+  startAtPlayhead = "Inicio @"
+  endAtPlayhead = "Fin @"
+  imageCropHeader = "Imagen y recorte"
+  cropOnCanvas = "Recortar en lienzo"
+  doneCropping = "Finalizar recorte"
+  cornerRadius = "Radio de esquina"
+  borderWidth = "Grosor de borde"
+  borderColor = "Color de borde"
+  shapeStyleHeader = "Estilo de forma"
+  fillColor = "Color de relleno"
+  strokeWidth = "Grosor de trazo"
+  strokeColor = "Color de trazo"
+  starPoints = "Puntas de estrella"
+  stickerStyleHeader = "Estilo de sticker"
+  customStickerHint = "Sticker transparente personalizado (PNG / WebP) con canal alfa."
+  chooseStickerLibrary = "Elegir de la biblioteca"
+  primaryColor = "Color primario"
+  accentColor = "Color de acento"
+  textTypographyHeader = "Texto y tipografía"
+  editPopup = "Editar texto"
+  textContentLabel = "Contenido"
+  fontFamily = "Fuente"
+  fontSize = "Tamaño"
+  letterSpacing = "Espaciado entre letras"
+  lineHeight = "Altura de línea"
+  textColor = "Color de texto"
+  outlineWidth = "Grosor de contorno"
+  outlineColor = "Color de contorno"
+  dropShadow = "Sombra paralela"
+  textBoxFill = "Fondo de cuadro de texto"
+  groupContainerHeader = "Contenedor de grupo"
+  groupContainerHint = "Las transformaciones aplicadas a este grupo animan todas sus capas juntas."
+  visualEffectsHeader = "Efectos visuales de forma"
+  outlineStyle = "Estilo de contorno"
+  multiColorGradient = "Degradado multicolor"
+  linearLabel = "Lineal"
+  radialLabel = "Radial"
+  twoStops = "2 paradas"
+  threeStops = "3 paradas"
+  angleLabel = "Ángulo"
+  stopPrefix = "Color"
+  bevelTitle = "Bisel (Relieve 3D)"
+  depthLabel = "Profundidad"
+  lightDirection = "Dirección de luz"
+  highlightLabel = "Brillo"
+  shadowLabel = "Sombra"
+  glowTitle = "Resplandor"
+  glowColor = "Color de resplandor"
+  radiusLabel = "Radio"
+  intensityLabel = "Intensidad"
+  transparencyLabel = "Transparencia"
+  blurRadius = "Desenfoque"
+  offsetX = "Desplaz. X"
+  offsetY = "Desplaz. Y"
+  floorReflection = "Reflejo en el suelo"
+  gapLabel = "Espacio"
+  lengthLabel = "Longitud"
+  touchMotionRecording = "Grabación táctil de movimiento"
+  recordingInstructions = "Pulsa Grabar y arrastra, escala, rota o edita propiedades en tiempo real."
+  recordMotionBtn = "Grabar movimiento"
+  replayBtn = "Repetir"
+  recordAgainBtn = "Grabar de nuevo"
+  resumeBtn = "Reanudar"
+  restartRecBtn = "Reiniciar"
+  liveOpacity = "Opacidad en vivo"
+  recPausedBanner = "GRABACIÓN EN PAUSA"
+  recordingMotionBanner = "GRABANDO MOVIMIENTO"
+  recordingDragHint = "• Arrastra / Pellizca / Rota o edita Propiedades"
+  trackTimingLoop = "Tiempo y bucle"
+  playbackSpeed = "Velocidad de reproducción"
+  reverseBtn = "Invertir"
+  speedUpBtn = "Acelerar"
+  slowDownBtn = "Ralentizar"
+  manualKeyframesHeader = "Fotogramas clave manuales"
+  autoKeyframeOnEdit = "Fotograma automático al editar"
+  addKeyframeAt = "Agregar fotograma en"
+  easingCurve = "Curva de suavizado"
+  keyframeSingleProp = "Fotograma de propiedad única"
+  keyframesAtHeader = "Fotogramas @"
+  tapToCycleEasing = "toca para cambiar"
+  customMotionLibrary = "Biblioteca de movimientos"
+  saveMotionAsPreset = "Guardar movimiento como preajuste"
+  presetDurationSpeed = "Duración y velocidad del preajuste"
+  durationLabel = "Duración"
+  speedLabel = "Velocidad"
+  customPresetsEmptyHint = "Graba el movimiento de cualquier objeto y guárdalo aquí para reutilizarlo."
+  previewBtn = "Vista previa"
+  saveCustomPresetTitle = "Guardar preajuste personalizado"
+  presetNameLabel = "Nombre del preajuste"
+  savePresetBtn = "Guardar preajuste"
+  renamePresetTitle = "Renombrar preajuste"
+  builtInPresetsHeader = "Preajustes de animación integrados"
+  presetDuration = "Duración del preajuste"
+  presetIntensity = "Intensidad del preajuste"
+  targetColor = "Color destino"
+  catAll = "Todos"
+  catPosition = "Posición"
+  catRotation = "Rotación"
+  catScale = "Escala"
+  catColor = "Color"
+  canvasDimensionsHeader = "Dimensiones del lienzo"
+  timelineDurationLabel = "Duración de línea de tiempo"
+  frameRateFps = "Cuadros por segundo (FPS)"
+  sceneBackgroundHeader = "Fondo de escena"
+  backgroundColor = "Color de fondo"
+  gradientStart = "Inicio de degradado"
+  gradientEnd = "Fin de degradado"
+  builtInBackdrops = "Fondos integrados del estudio"
+  importCustomBgImage = "Importar imagen de fondo"
+  imageOpacity = "Opacidad de imagen"
+  transparentBgHint = "El lienzo transparente exporta con canal alfa en GIF animado."
+  gridAlignmentHeader = "Cuadrícula y alineación"
+  appSettingsHeader = "Idioma y ayuda"
+  appLanguageLabel = "Idioma de la aplicación"
+  activeLanguageHint = "Idioma activo"
+  replayTutorialBtn = "Repetir tutorial interactivo"
+  showTimelineBar = "▲ Mostrar línea de tiempo y controles"
+  objectsLabel = "Objetos"
+  audioTracksLabel = "Pistas de audio"
+  addShort = "+ Agregar"
+  audioDragHint = "Arrastra el clip para moverlo • Arrastra bordes para recortar"
+  volShort = "Vol"
+  atPlayhead = "En cabezal"
+  inShort = "Ent"
+  outShort = "Sal"
+  addKeyframeShort = "+ Fotograma"
+  addAudioShort = "+ Audio"
+  projectsHubTitle = "Centro de proyectos"
+  recentProjectsTab = "Proyectos recientes"
+  createNewProjectTab = "Crear nuevo proyecto"
+  noSavedProjects = "Aún no hay proyectos guardados."
+  projectNameLabel = "Nombre del proyecto"
+  aspectPresetLabel = "Relación de aspecto"
+  widthPx = "Ancho (px)"
+  heightPx = "Alto (px)"
+  secShort = "Seg"
+  includeStarterObjects = "Incluir objetos animados de inicio"
+  createProjectBtn = "Crear proyecto"
+  renameProjectTitle = "Renombrar proyecto"
+  saveProjectAsTitle = "Guardar proyecto como"
+  saveCopyBtn = "Guardar copia"
+  editTextTitle = "Editar texto"
+  addShapeTitle = "Agregar forma"
+  stickerLibraryTitle = "Biblioteca de stickers y recursos"
+  builtInTab = "Integrados"
+  myStickersTab = "Mis stickers"
+  importCustomStickerBtn = "Importar sticker PNG / WebP transparente"
+  noCustomStickersHint = "Sin stickers propios aún. Importa PNG o WebP con transparencia."
+  renameStickerTitle = "Renombrar sticker"
+  stickerNameLabel = "Nombre del sticker"
+  drawPathTapHint = "Toca el lienzo para colocar vértices"
+  closeShapeBtn = "Cerrar forma"
+  openLineBtn = "Línea abierta"
+  exportMp4Title = "Exportar video MP4"
+  exportGifTitle = "Exportar GIF animado"
+  resolutionLabel = "Resolución"
+  dimensionsLabel = "Dimensiones"
+  frameRateLabel = "Tasa de cuadros"
+  rangeLabel = "Rango"
+  compatibilityModeLabel = "Modo de compatibilidad tablet (H.264 Baseline 3.1)"
+  compatibilityModeSub = "Limita a 720p @ 30fps para reproducción compatible en Samsung y Android"
+  loopingLabel = "Repetición"
+  loopInfinite = "Infinito"
+  loopOnce = "Una vez"
+  loopThree = "3 veces"
+  paletteOptimization = "Optimización de paleta y tamaño"
+  ditheringLabel = "Tramado Floyd-Steinberg (degradados suaves)"
+  exportMp4Btn = "Exportar MP4"
+  exportGifBtn = "Exportar GIF"
+  cancelExportBtn = "Cancelar exportación"
+  savedToDevice = "Guardado en el dispositivo"
+  locationPrefix = "Ubicación"
+  framesPrefix = "Cuadros"
+  sizePrefix = "Tamaño"
+  shareOpenFile = "Compartir / Abrir archivo"
+  exportMcnTitle = "Exportar proyecto nativo (.mcn)"
+  exportMcnSubtitle = "Empaqueta todo tu proyecto, imágenes, audio y animaciones en un archivo .mcn comprimido."
+  protectWithPassword = "Cifrar con contraseña (AES-GCM)"
+  passwordOptionalLabel = "Contraseña"
+  confirmPasswordLabel = "Confirmar contraseña"
+  passwordMismatchError = "Las contraseñas no coinciden."
+  exportMcnBtn = "Guardar archivo .mcn"
+  enterMcnPasswordTitle = "Proyecto .mcn cifrado"
+  enterMcnPasswordHint = "Ingresa la contraseña del proyecto para descifrar y abrir este archivo."
+  unlockAndImport = "Desbloquear y abrir"
+  mcnWrongPasswordError = "Contraseña incorrecta para este archivo .mcn."
+  mcnCorruptedError = "Archivo .mcn inválido o dañado."
+  mcnUnsupportedVersionError = "Este archivo .mcn requiere una versión más reciente."
+  mcnExportSuccess = "Proyecto .mcn exportado correctamente."
+  mcnImportSuccess = "Proyecto .mcn importado correctamente."
+  tutorialSkip = "Saltar"
+  tutorialPrevious = "Anterior"
+  tutorialNext = "Siguiente"
+  tutorialFinish = "Finalizar"
+  tutorialStepOf = "Paso"
+  tutorialSteps = listOf(
+    TutorialStepCopy("Lienzo principal", "Toca para seleccionar cualquier objeto, arrastra para moverlo y usa las esquinas para escalar o rotar incluso si tiene animación."),
+    TutorialStepCopy("Barra superior", "Agrega imágenes, GIFs, texto, formas, stickers, trazos y pistas de audio o ajusta cuadrícula y alineación."),
+    TutorialStepCopy("Panel de capas", "Ordena capas, alterna visibilidad o bloqueo, renombra y agrupa o desagrupa elementos."),
+    TutorialStepCopy("Panel de propiedades", "Ajusta posición exacta, tamaño, rotación, color, tipografía, efectos y rango de visibilidad."),
+    TutorialStepCopy("Línea de tiempo", "Desliza el cabezal, define cuándo aparece o desaparece cada objeto, mueve fotogramas y mezcla audio."),
+    TutorialStepCopy("Controles de fotogramas", "Crea fotogramas clave en el cabezal, activa Auto-Keyframe y elige curvas como Suave o Rebote."),
+    TutorialStepCopy("Preajustes de animación", "Aplica animaciones de Posición, Rotación, Escala o Color y ajusta duración e intensidad."),
+    TutorialStepCopy("Grabador de movimiento", "Pulsa Grabar para capturar gestos táctiles y cambios de propiedades en tiempo real."),
+    TutorialStepCopy("Guardar proyecto (.mcn)", "Abre el menú de proyecto para guardar o abrir archivos .mcn cifrados o cambiar el idioma."),
+    TutorialStepCopy("Exportar MP4 y GIF", "Exporta videos H.264 MP4 con audio o GIFs animados compatibles directamente a tu galería."),
+  )
+  inspectorTabLabels = mapOf(
+    InspectorTab.PROPERTIES to "Propiedades",
+    InspectorTab.ANIMATE to "Animar",
+    InspectorTab.SCENE to "Escena",
+  )
+  presetLabels = mapOf(
+    AnimationPreset.MOVE_LEFT to "Mover izquierda",
+    AnimationPreset.MOVE_RIGHT to "Mover derecha",
+    AnimationPreset.MOVE_UP to "Mover arriba",
+    AnimationPreset.MOVE_DOWN to "Mover abajo",
+    AnimationPreset.MOVE_IN to "Entrar",
+    AnimationPreset.MOVE_OUT to "Salir",
+    AnimationPreset.BOUNCE to "Rebote",
+    AnimationPreset.SHAKE to "Agitar",
+    AnimationPreset.FLOATING to "Flotar",
+    AnimationPreset.ROTATE_CW to "Girar horario",
+    AnimationPreset.ROTATE_CCW to "Girar antihorario",
+    AnimationPreset.CONTINUOUS_SPIN to "Giro continuo",
+    AnimationPreset.SWING to "Balanceo",
+    AnimationPreset.GROW to "Crecer",
+    AnimationPreset.SHRINK to "Encoger",
+    AnimationPreset.PULSE to "Pulso",
+    AnimationPreset.POP_IN to "Aparecer pop",
+    AnimationPreset.POP_OUT to "Salir pop",
+    AnimationPreset.ZOOM_IN to "Acercar",
+    AnimationPreset.ZOOM_OUT to "Alejar",
+    AnimationPreset.COLOR_TRANSITION to "Transición de color",
+    AnimationPreset.FADE_BETWEEN_COLORS to "Fundir colores",
+    AnimationPreset.COLOR_CYCLING to "Ciclo de colores",
+    AnimationPreset.FLASH_HIGHLIGHT to "Destello",
+    AnimationPreset.FADE_IN to "Fundido entrada",
+    AnimationPreset.FADE_OUT to "Fundido salida",
+  )
+}
+
+val FrenchStrings = appStrings {
+  languageCode = "fr"
+  save = "Enregistrer"
+  cancel = "Annuler"
+  close = "Fermer"
+  done = "Terminé"
+  apply = "Appliquer"
+  setLabel = "Définir"
+  reset = "Réinitialiser"
+  rename = "Renommer"
+  duplicate = "Dupliquer"
+  delete = "Supprimer"
+  clear = "Effacer"
+  change = "Changer"
+  custom = "Personnalisé"
+  undo = "Annuler"
+  redo = "Rétablir"
+  projectsHubMenu = "Projets (Nouveau / Ouvrir / Récents)"
+  saveProject = "Enregistrer le projet"
+  saveAsCopy = "Enregistrer une copie..."
+  renameProject = "Renommer le projet..."
+  duplicateProject = "Dupliquer le projet"
+  exportMcnMenu = "Exporter le projet (.mcn)..."
+  importMcnMenu = "Importer un projet (.mcn)..."
+  languageSettingsMenu = "Langue et paramètres"
+  replayTutorialMenu = "Tutoriel interactif"
+  imageBtn = "Image"
+  gifBtn = "GIF"
+  textBtn = "Texte"
+  shapeBtn = "Forme"
+  stickerBtn = "Sticker"
+  audioBtn = "Audio"
+  drawBtn = "Dessiner"
+  alignBtn = "Aligner"
+  recordBtn = "ENREG."
+  stopBtn = "ARRÊT"
+  playBtn = "Lire"
+  pauseBtn = "Pause"
+  exportBtn = "Exporter"
+  exportMp4Menu = "Exporter en vidéo MP4"
+  exportGifMenu = "Exporter en GIF animé"
+  layersTitle = "Calques"
+  groupShort = "Grouper"
+  ungroupShort = "Dégrouper"
+  noLayersTitle = "Aucun calque"
+  noLayersSubtitle = "Ajoutez une image, un GIF, du texte, une forme ou un sticker depuis la barre supérieure."
+  tabProperties = "Propriétés"
+  tabAnimate = "Animer"
+  tabScene = "Scène"
+  transformHeader = "Transformation"
+  positionX = "Position X"
+  positionY = "Position Y"
+  widthLabel = "Largeur"
+  heightLabel = "Hauteur"
+  rotationLabel = "Rotation"
+  scaleLabel = "Échelle"
+  opacityLabel = "Opacité"
+  timelineVisibilityHeader = "Visibilité chronologique"
+  touchMotionRecording = "Enregistrement tactile du mouvement"
+  recordingInstructions = "Appuyez sur Enregistrer puis déplacez, faites pivoter, redimensionnez ou modifiez les propriétés."
+  recordMotionBtn = "Enregistrer"
+  builtInPresetsHeader = "Préréglages d'animation intégrés"
+  presetDuration = "Durée du préréglage"
+  presetIntensity = "Intensité"
+  targetColor = "Couleur cible"
+  catAll = "Tous"
+  catPosition = "Position"
+  catRotation = "Rotation"
+  catScale = "Échelle"
+  catColor = "Couleur"
+  appSettingsHeader = "Langue et aide"
+  appLanguageLabel = "Langue de l'application"
+  activeLanguageHint = "Langue active"
+  replayTutorialBtn = "Relancer le tutoriel interactif"
+  exportMp4Title = "Exporter la vidéo MP4"
+  exportGifTitle = "Exporter le GIF animé"
+  compatibilityModeLabel = "Mode compatibilité tablette (H.264 Baseline 3.1)"
+  compatibilityModeSub = "Limite à 720p @ 30fps pour une lecture fiable sur Samsung et Android"
+  exportMcnTitle = "Exporter le projet natif (.mcn)"
+  protectWithPassword = "Chiffrer avec mot de passe (AES-GCM)"
+  tutorialSkip = "Passer"
+  tutorialPrevious = "Précédent"
+  tutorialNext = "Suivant"
+  tutorialFinish = "Terminer"
+  tutorialStepOf = "Étape"
+  inspectorTabLabels = mapOf(
+    InspectorTab.PROPERTIES to "Propriétés",
+    InspectorTab.ANIMATE to "Animer",
+    InspectorTab.SCENE to "Scène",
+  )
+  presetLabels = mapOf(
+    AnimationPreset.MOVE_LEFT to "Aller à gauche",
+    AnimationPreset.MOVE_RIGHT to "Aller à droite",
+    AnimationPreset.MOVE_UP to "Monter",
+    AnimationPreset.MOVE_DOWN to "Descendre",
+    AnimationPreset.MOVE_IN to "Entrée glissée",
+    AnimationPreset.MOVE_OUT to "Sortie glissée",
+    AnimationPreset.BOUNCE to "Rebond",
+    AnimationPreset.SHAKE to "Secousse",
+    AnimationPreset.FLOATING to "Flottement",
+    AnimationPreset.ROTATE_CW to "Rotation horaire",
+    AnimationPreset.ROTATE_CCW to "Rotation antihoraire",
+    AnimationPreset.CONTINUOUS_SPIN to "Rotation continue",
+    AnimationPreset.SWING to "Balancement",
+    AnimationPreset.GROW to "Agrandir",
+    AnimationPreset.SHRINK to "Rétrécir",
+    AnimationPreset.PULSE to "Pulsation",
+    AnimationPreset.POP_IN to "Apparition pop",
+    AnimationPreset.POP_OUT to "Disparition pop",
+    AnimationPreset.ZOOM_IN to "Zoom avant",
+    AnimationPreset.ZOOM_OUT to "Zoom arrière",
+    AnimationPreset.COLOR_TRANSITION to "Transition couleur",
+    AnimationPreset.FADE_BETWEEN_COLORS to "Fondu entre couleurs",
+    AnimationPreset.COLOR_CYCLING to "Cycle de couleurs",
+    AnimationPreset.FLASH_HIGHLIGHT to "Flash lumineux",
+    AnimationPreset.FADE_IN to "Fondu d'entrée",
+    AnimationPreset.FADE_OUT to "Fondu de sortie",
+  )
+}
+
+val GermanStrings = appStrings {
+  languageCode = "de"
+  save = "Speichern"
+  cancel = "Abbrechen"
+  close = "Schließen"
+  done = "Fertig"
+  apply = "Anwenden"
+  setLabel = "Setzen"
+  reset = "Zurücksetzen"
+  rename = "Umbenennen"
+  duplicate = "Duplizieren"
+  delete = "Löschen"
+  clear = "Leeren"
+  change = "Ändern"
+  custom = "Benutzerdef."
+  undo = "Rückgängig"
+  redo = "Wiederholen"
+  projectsHubMenu = "Projekte (Neu / Öffnen / Zuletzt)"
+  saveProject = "Projekt speichern"
+  saveAsCopy = "Kopie speichern..."
+  renameProject = "Projekt umbenennen..."
+  duplicateProject = "Projekt duplizieren"
+  exportMcnMenu = "Projekt exportieren (.mcn)..."
+  importMcnMenu = "Projekt importieren (.mcn)..."
+  languageSettingsMenu = "Sprache & Einstellungen"
+  replayTutorialMenu = "Interaktives Tutorial"
+  imageBtn = "Bild"
+  gifBtn = "GIF"
+  textBtn = "Text"
+  shapeBtn = "Form"
+  stickerBtn = "Sticker"
+  audioBtn = "Audio"
+  drawBtn = "Zeichnen"
+  alignBtn = "Ausrichten"
+  recordBtn = "AUFN."
+  stopBtn = "STOPP"
+  playBtn = "Abspielen"
+  pauseBtn = "Pause"
+  exportBtn = "Export"
+  exportMp4Menu = "MP4-Video exportieren"
+  exportGifMenu = "Animiertes GIF exportieren"
+  layersTitle = "Ebenen"
+  groupShort = "Gruppe"
+  ungroupShort = "Auflösen"
+  noLayersTitle = "Noch keine Ebenen"
+  noLayersSubtitle = "Füge Bild, GIF, Text, Form oder Sticker über die obere Leiste hinzu."
+  tabProperties = "Eigenschaften"
+  tabAnimate = "Animieren"
+  tabScene = "Szene"
+  transformHeader = "Transformation"
+  positionX = "Position X"
+  positionY = "Position Y"
+  widthLabel = "Breite"
+  heightLabel = "Höhe"
+  rotationLabel = "Drehung"
+  scaleLabel = "Skalierung"
+  opacityLabel = "Deckkraft"
+  touchMotionRecording = "Touch-Bewegungsaufnahme"
+  recordingInstructions = "Aufnahme starten und Objekt per Touch bewegen, skalieren, drehen oder Eigenschaften live ändern."
+  recordMotionBtn = "Aufnehmen"
+  builtInPresetsHeader = "Integrierte Animationsvorlagen"
+  presetDuration = "Vorlagendauer"
+  presetIntensity = "Intensität"
+  targetColor = "Zielfarbe"
+  catAll = "Alle"
+  catPosition = "Position"
+  catRotation = "Drehung"
+  catScale = "Skalierung"
+  catColor = "Farbe"
+  appSettingsHeader = "Sprache & Hilfe"
+  appLanguageLabel = "App-Sprache"
+  activeLanguageHint = "Aktive Sprache"
+  replayTutorialBtn = "Interaktives Tutorial starten"
+  exportMp4Title = "MP4-Video exportieren"
+  exportGifTitle = "Animiertes GIF exportieren"
+  compatibilityModeLabel = "Tablet-Kompatibilitätsmodus (H.264 Baseline 3.1)"
+  compatibilityModeSub = "Begrenzt auf 720p @ 30fps für sichere Wiedergabe auf Samsung- & Android-Tablets"
+  exportMcnTitle = "Natives Projekt (.mcn) exportieren"
+  protectWithPassword = "Mit Passwort verschlüsseln (AES-GCM)"
+  tutorialSkip = "Überspringen"
+  tutorialPrevious = "Zurück"
+  tutorialNext = "Weiter"
+  tutorialFinish = "Fertig"
+  tutorialStepOf = "Schritt"
+  inspectorTabLabels = mapOf(
+    InspectorTab.PROPERTIES to "Eigenschaften",
+    InspectorTab.ANIMATE to "Animieren",
+    InspectorTab.SCENE to "Szene",
+  )
+  presetLabels = mapOf(
+    AnimationPreset.MOVE_LEFT to "Nach links",
+    AnimationPreset.MOVE_RIGHT to "Nach rechts",
+    AnimationPreset.MOVE_UP to "Nach oben",
+    AnimationPreset.MOVE_DOWN to "Nach unten",
+    AnimationPreset.MOVE_IN to "Hineinbewegen",
+    AnimationPreset.MOVE_OUT to "Hinausbewegen",
+    AnimationPreset.BOUNCE to "Hüpfen",
+    AnimationPreset.SHAKE to "Schütteln",
+    AnimationPreset.FLOATING to "Schweben",
+    AnimationPreset.ROTATE_CW to "Rechtsdrehung",
+    AnimationPreset.ROTATE_CCW to "Linksdrehung",
+    AnimationPreset.CONTINUOUS_SPIN to "Dauer-Drehung",
+    AnimationPreset.SWING to "Schwingen",
+    AnimationPreset.GROW to "Wachsen",
+    AnimationPreset.SHRINK to "Schrumpfen",
+    AnimationPreset.PULSE to "Pulsieren",
+    AnimationPreset.POP_IN to "Einpoppen",
+    AnimationPreset.POP_OUT to "Auspoppen",
+    AnimationPreset.ZOOM_IN to "Heranzoomen",
+    AnimationPreset.ZOOM_OUT to "Herauszoomen",
+    AnimationPreset.COLOR_TRANSITION to "Farbübergang",
+    AnimationPreset.FADE_BETWEEN_COLORS to "Farben überblenden",
+    AnimationPreset.COLOR_CYCLING to "Farbzyklus",
+    AnimationPreset.FLASH_HIGHLIGHT to "Aufleuchten",
+    AnimationPreset.FADE_IN to "Einblenden",
+    AnimationPreset.FADE_OUT to "Ausblenden",
+  )
+}
+
+val ChineseStrings = appStrings {
+  languageCode = "zh"
+  save = "保存"
+  cancel = "取消"
+  close = "关闭"
+  done = "完成"
+  apply = "应用"
+  setLabel = "设置"
+  reset = "重置"
+  rename = "重命名"
+  duplicate = "复制"
+  delete = "删除"
+  clear = "清除"
+  change = "更改"
+  custom = "自定义"
+  undo = "撤销"
+  redo = "重做"
+  projectsHubMenu = "项目中心（新建 / 打开 / 最近）"
+  saveProject = "保存项目"
+  saveAsCopy = "另存为副本..."
+  renameProject = "重命名项目..."
+  duplicateProject = "复制项目"
+  exportMcnMenu = "导出项目 (.mcn)..."
+  importMcnMenu = "导入项目 (.mcn)..."
+  languageSettingsMenu = "语言与设置"
+  replayTutorialMenu = "交互式教程"
+  imageBtn = "图片"
+  gifBtn = "GIF"
+  textBtn = "文本"
+  shapeBtn = "形状"
+  stickerBtn = "贴纸"
+  audioBtn = "音频"
+  drawBtn = "绘制"
+  alignBtn = "对齐"
+  recordBtn = "录制"
+  stopBtn = "停止"
+  playBtn = "播放"
+  pauseBtn = "暂停"
+  exportBtn = "导出"
+  exportMp4Menu = "导出 MP4 视频"
+  exportGifMenu = "导出 GIF 动图"
+  layersTitle = "图层"
+  groupShort = "编组"
+  ungroupShort = "解组"
+  noLayersTitle = "暂无图层"
+  noLayersSubtitle = "从顶部工具栏添加图片、GIF、文本、形状或贴纸。"
+  tabProperties = "属性"
+  tabAnimate = "动画"
+  tabScene = "场景"
+  transformHeader = "变换"
+  positionX = "X 坐标"
+  positionY = "Y 坐标"
+  widthLabel = "宽度"
+  heightLabel = "高度"
+  rotationLabel = "旋转"
+  scaleLabel = "缩放"
+  opacityLabel = "不透明度"
+  touchMotionRecording = "触控动作录制"
+  recordingInstructions = "点击录制，然后拖动、缩放、旋转或实时修改属性。"
+  recordMotionBtn = "录制动作"
+  builtInPresetsHeader = "内置动画预设"
+  presetDuration = "预设时长"
+  presetIntensity = "动画强度"
+  targetColor = "目标颜色"
+  catAll = "全部"
+  catPosition = "位置"
+  catRotation = "旋转"
+  catScale = "缩放"
+  catColor = "颜色"
+  appSettingsHeader = "语言与帮助"
+  appLanguageLabel = "应用语言"
+  activeLanguageHint = "当前语言"
+  replayTutorialBtn = "重播交互式教程"
+  exportMp4Title = "导出 MP4 视频"
+  exportGifTitle = "导出 GIF 动图"
+  compatibilityModeLabel = "平板兼容模式 (H.264 Baseline 3.1)"
+  compatibilityModeSub = "限制为 720p @ 30fps，确保三星及 Android 平板流畅播放"
+  exportMcnTitle = "导出原生项目 (.mcn)"
+  protectWithPassword = "使用密码加密 (AES-GCM)"
+  tutorialSkip = "跳过"
+  tutorialPrevious = "上一步"
+  tutorialNext = "下一步"
+  tutorialFinish = "完成"
+  tutorialStepOf = "步骤"
+  inspectorTabLabels = mapOf(
+    InspectorTab.PROPERTIES to "属性",
+    InspectorTab.ANIMATE to "动画",
+    InspectorTab.SCENE to "场景",
+  )
+  presetLabels = mapOf(
+    AnimationPreset.MOVE_LEFT to "向左移动",
+    AnimationPreset.MOVE_RIGHT to "向右移动",
+    AnimationPreset.MOVE_UP to "向上移动",
+    AnimationPreset.MOVE_DOWN to "向下移动",
+    AnimationPreset.MOVE_IN to "滑入",
+    AnimationPreset.MOVE_OUT to "滑出",
+    AnimationPreset.BOUNCE to "弹跳",
+    AnimationPreset.SHAKE to "抖动",
+    AnimationPreset.FLOATING to "漂浮",
+    AnimationPreset.ROTATE_CW to "顺时针旋转",
+    AnimationPreset.ROTATE_CCW to "逆时针旋转",
+    AnimationPreset.CONTINUOUS_SPIN to "连续旋转",
+    AnimationPreset.SWING to "摇摆",
+    AnimationPreset.GROW to "放大生长",
+    AnimationPreset.SHRINK to "缩小",
+    AnimationPreset.PULSE to "脉冲",
+    AnimationPreset.POP_IN to "弹出进入",
+    AnimationPreset.POP_OUT to "弹出退出",
+    AnimationPreset.ZOOM_IN to "放大",
+    AnimationPreset.ZOOM_OUT to "缩小",
+    AnimationPreset.COLOR_TRANSITION to "颜色过渡",
+    AnimationPreset.FADE_BETWEEN_COLORS to "双色渐变",
+    AnimationPreset.COLOR_CYCLING to "色彩循环",
+    AnimationPreset.FLASH_HIGHLIGHT to "闪烁高亮",
+    AnimationPreset.FADE_IN to "淡入",
+    AnimationPreset.FADE_OUT to "淡出",
+  )
+}
+
+val JapaneseStrings = appStrings {
+  languageCode = "ja"
+  save = "保存"
+  cancel = "キャンセル"
+  close = "閉じる"
+  done = "完了"
+  apply = "適用"
+  setLabel = "設定"
+  reset = "リセット"
+  rename = "名前変更"
+  duplicate = "複製"
+  delete = "削除"
+  clear = "クリア"
+  change = "変更"
+  custom = "カスタム"
+  undo = "元に戻す"
+  redo = "やり直す"
+  projectsHubMenu = "プロジェクト管理"
+  saveProject = "プロジェクトを保存"
+  exportMcnMenu = "プロジェクト書出 (.mcn)..."
+  importMcnMenu = "プロジェクト読込 (.mcn)..."
+  languageSettingsMenu = "言語と設定"
+  replayTutorialMenu = "チュートリアル"
+  imageBtn = "画像"
+  gifBtn = "GIF"
+  textBtn = "テキスト"
+  shapeBtn = "図形"
+  stickerBtn = "ステッカー"
+  audioBtn = "音声"
+  drawBtn = "描画"
+  alignBtn = "整列"
+  recordBtn = "録画"
+  stopBtn = "停止"
+  playBtn = "再生"
+  pauseBtn = "一時停止"
+  exportBtn = "書き出し"
+  exportMp4Menu = "MP4動画書き出し"
+  exportGifMenu = "アニメーションGIF書き出し"
+  layersTitle = "レイヤー"
+  tabProperties = "プロパティ"
+  tabAnimate = "アニメ"
+  tabScene = "シーン"
+  builtInPresetsHeader = "内蔵アニメーションプリセット"
+  catAll = "すべて"
+  catPosition = "位置"
+  catRotation = "回転"
+  catScale = "拡大縮小"
+  catColor = "色"
+  appSettingsHeader = "言語とヘルプ"
+  appLanguageLabel = "アプリ言語"
+  replayTutorialBtn = "チュートリアルを再開"
+  compatibilityModeLabel = "タブレット互換モード (H.264 Baseline 3.1)"
+  tutorialSkip = "スキップ"
+  tutorialPrevious = "前へ"
+  tutorialNext = "次へ"
+  tutorialFinish = "完了"
+  tutorialStepOf = "ステップ"
+  inspectorTabLabels = mapOf(
+    InspectorTab.PROPERTIES to "プロパティ",
+    InspectorTab.ANIMATE to "アニメ",
+    InspectorTab.SCENE to "シーン",
+  )
+}
+
+val KoreanStrings = appStrings {
+  languageCode = "ko"
+  save = "저장"
+  cancel = "취소"
+  close = "닫기"
+  done = "완료"
+  apply = "적용"
+  setLabel = "설정"
+  reset = "초기화"
+  rename = "이름 변경"
+  duplicate = "복제"
+  delete = "삭제"
+  clear = "지우기"
+  change = "변경"
+  custom = "사용자 지정"
+  undo = "실행 취소"
+  redo = "다시 실행"
+  projectsHubMenu = "프로젝트 허브"
+  saveProject = "프로젝트 저장"
+  exportMcnMenu = "프로젝트 내보내기 (.mcn)..."
+  importMcnMenu = "프로젝트 가져오기 (.mcn)..."
+  languageSettingsMenu = "언어 및 설정"
+  replayTutorialMenu = "대화형 튜토리얼"
+  imageBtn = "이미지"
+  gifBtn = "GIF"
+  textBtn = "텍스트"
+  shapeBtn = "도형"
+  stickerBtn = "스티커"
+  audioBtn = "오디오"
+  drawBtn = "그리기"
+  alignBtn = "정렬"
+  recordBtn = "녹화"
+  stopBtn = "중지"
+  playBtn = "재생"
+  pauseBtn = "일시정지"
+  exportBtn = "내보내기"
+  exportMp4Menu = "MP4 비디오 내보내기"
+  exportGifMenu = "GIF 애니메이션 내보내기"
+  layersTitle = "레이어"
+  tabProperties = "속성"
+  tabAnimate = "애니메이션"
+  tabScene = "장면"
+  builtInPresetsHeader = "기본 애니메이션 프리셋"
+  catAll = "전체"
+  catPosition = "위치"
+  catRotation = "회전"
+  catScale = "크기"
+  catColor = "색상"
+  appSettingsHeader = "언어 및 도움말"
+  appLanguageLabel = "앱 언어"
+  replayTutorialBtn = "튜토리얼 다시 보기"
+  compatibilityModeLabel = "태블릿 호환 모드 (H.264 Baseline 3.1)"
+  tutorialSkip = "건너뛰기"
+  tutorialPrevious = "이전"
+  tutorialNext = "다음"
+  tutorialFinish = "완료"
+  tutorialStepOf = "단계"
+  inspectorTabLabels = mapOf(
+    InspectorTab.PROPERTIES to "속성",
+    InspectorTab.ANIMATE to "애니메이션",
+    InspectorTab.SCENE to "장면",
+  )
+}
+
+val PortugueseStrings = appStrings {
+  languageCode = "pt"
+  save = "Salvar"
+  cancel = "Cancelar"
+  close = "Fechar"
+  done = "Concluir"
+  apply = "Aplicar"
+  reset = "Redefinir"
+  rename = "Renomear"
+  duplicate = "Duplicar"
+  delete = "Excluir"
+  undo = "Desfazer"
+  redo = "Refazer"
+  saveProject = "Salvar projeto"
+  exportMcnMenu = "Exportar projeto (.mcn)..."
+  importMcnMenu = "Importar projeto (.mcn)..."
+  languageSettingsMenu = "Idioma e configurações"
+  replayTutorialMenu = "Tutorial interativo"
+  imageBtn = "Imagem"
+  textBtn = "Texto"
+  shapeBtn = "Forma"
+  stickerBtn = "Adesivo"
+  audioBtn = "Áudio"
+  drawBtn = "Desenhar"
+  alignBtn = "Alinhar"
+  recordBtn = "GRAVAR"
+  stopBtn = "PARAR"
+  playBtn = "Reproduzir"
+  pauseBtn = "Pausar"
+  exportBtn = "Exportar"
+  layersTitle = "Camadas"
+  tabProperties = "Propriedades"
+  tabAnimate = "Animar"
+  tabScene = "Cena"
+  catAll = "Todos"
+  catPosition = "Posição"
+  catRotation = "Rotação"
+  catScale = "Escala"
+  catColor = "Cor"
+  appLanguageLabel = "Idioma do aplicativo"
+  replayTutorialBtn = "Repetir tutorial interativo"
+  compatibilityModeLabel = "Modo de compatibilidade tablet (H.264 Baseline 3.1)"
+  tutorialSkip = "Pular"
+  tutorialPrevious = "Anterior"
+  tutorialNext = "Próximo"
+  tutorialFinish = "Concluir"
+  tutorialStepOf = "Etapa"
+  inspectorTabLabels = mapOf(
+    InspectorTab.PROPERTIES to "Propriedades",
+    InspectorTab.ANIMATE to "Animar",
+    InspectorTab.SCENE to "Cena",
+  )
+}
+
+val RussianStrings = appStrings {
+  languageCode = "ru"
+  save = "Сохранить"
+  cancel = "Отмена"
+  close = "Закрыть"
+  done = "Готово"
+  apply = "Применить"
+  reset = "Сброс"
+  rename = "Переименовать"
+  duplicate = "Дублировать"
+  delete = "Удалить"
+  undo = "Отменить"
+  redo = "Повторить"
+  saveProject = "Сохранить проект"
+  exportMcnMenu = "Экспорт проекта (.mcn)..."
+  importMcnMenu = "Импорт проекта (.mcn)..."
+  languageSettingsMenu = "Язык и настройки"
+  replayTutorialMenu = "Интерактивное обучение"
+  imageBtn = "Фото"
+  textBtn = "Текст"
+  shapeBtn = "Фигура"
+  stickerBtn = "Стикер"
+  audioBtn = "Аудио"
+  drawBtn = "Рисовать"
+  alignBtn = "Выровнять"
+  recordBtn = "ЗАПИСЬ"
+  stopBtn = "СТОП"
+  playBtn = "Пуск"
+  pauseBtn = "Пауза"
+  exportBtn = "Экспорт"
+  layersTitle = "Слои"
+  tabProperties = "Свойства"
+  tabAnimate = "Анимация"
+  tabScene = "Сцена"
+  catAll = "Все"
+  catPosition = "Позиция"
+  catRotation = "Поворот"
+  catScale = "Масштаб"
+  catColor = "Цвет"
+  appLanguageLabel = "Язык приложения"
+  replayTutorialBtn = "Повторить обучение"
+  compatibilityModeLabel = "Режим совместимости с планшетом (H.264 Baseline 3.1)"
+  tutorialSkip = "Пропустить"
+  tutorialPrevious = "Назад"
+  tutorialNext = "Далее"
+  tutorialFinish = "Готово"
+  tutorialStepOf = "Шаг"
+  inspectorTabLabels = mapOf(
+    InspectorTab.PROPERTIES to "Свойства",
+    InspectorTab.ANIMATE to "Анимация",
+    InspectorTab.SCENE to "Сцена",
+  )
+}
+
+val TurkishStrings = appStrings {
+  languageCode = "tr"
+  save = "Kaydet"
+  cancel = "İptal"
+  close = "Kapat"
+  done = "Bitti"
+  apply = "Uygula"
+  reset = "Sıfırla"
+  rename = "Yeniden adlandır"
+  duplicate = "Çoğalt"
+  delete = "Sil"
+  undo = "Geri al"
+  redo = "Yinele"
+  saveProject = "Projeyi Kaydet"
+  exportMcnMenu = "Projeyi Dışa Aktar (.mcn)..."
+  importMcnMenu = "Proje İçe Aktar (.mcn)..."
+  languageSettingsMenu = "Dil ve Ayarlar"
+  replayTutorialMenu = "Etkileşimli Eğitim"
+  imageBtn = "Görsel"
+  textBtn = "Metin"
+  shapeBtn = "Şekil"
+  stickerBtn = "Çıkartma"
+  audioBtn = "Ses"
+  drawBtn = "Çiz"
+  alignBtn = "Hizala"
+  recordBtn = "KAYIT"
+  stopBtn = "DUR"
+  playBtn = "Oynat"
+  pauseBtn = "Duraklat"
+  exportBtn = "Dışa Aktar"
+  layersTitle = "Katmanlar"
+  tabProperties = "Özellikler"
+  tabAnimate = "Canlandır"
+  tabScene = "Sahne"
+  catAll = "Tümü"
+  catPosition = "Konum"
+  catRotation = "Döndürme"
+  catScale = "Ölçek"
+  catColor = "Renk"
+  appLanguageLabel = "Uygulama Dili"
+  replayTutorialBtn = "Etkileşimli Eğitimi Tekrarla"
+  compatibilityModeLabel = "Tablet Uyumluluk Modu (H.264 Baseline 3.1)"
+  tutorialSkip = "Atla"
+  tutorialPrevious = "Önceki"
+  tutorialNext = "Sonraki"
+  tutorialFinish = "Bitir"
+  tutorialStepOf = "Adım"
+  inspectorTabLabels = mapOf(
+    InspectorTab.PROPERTIES to "Özellikler",
+    InspectorTab.ANIMATE to "Canlandır",
+    InspectorTab.SCENE to "Sahne",
+  )
+}
+
+val HindiStrings = appStrings {
+  languageCode = "hi"
+  save = "सहेजें"
+  cancel = "रद्द करें"
+  close = "बंद करें"
+  done = "हो गया"
+  apply = "लागू करें"
+  reset = "रीसेट"
+  rename = "नाम बदलें"
+  duplicate = "डुप्लिकेट"
+  delete = "हटाएं"
+  undo = "पूर्ववत करें"
+  redo = "फिर से करें"
+  saveProject = "प्रोजेक्ट सहेजें"
+  exportMcnMenu = "प्रोजेक्ट निर्यात करें (.mcn)..."
+  importMcnMenu = "प्रोजेक्ट आयात करें (.mcn)..."
+  languageSettingsMenu = "भाषा और सेटिंग्स"
+  replayTutorialMenu = "इंटरैक्टिव ट्यूटोरियल"
+  imageBtn = "छवि"
+  textBtn = "टेक्स्ट"
+  shapeBtn = "आकृति"
+  stickerBtn = "स्टिकर"
+  audioBtn = "ऑडियो"
+  drawBtn = "ड्रा"
+  alignBtn = "संरेखित करें"
+  recordBtn = "रिकॉर्ड"
+  stopBtn = "रोकें"
+  playBtn = "चलाएं"
+  pauseBtn = "रोकें"
+  exportBtn = "निर्यात"
+  layersTitle = "लेयर्स"
+  tabProperties = "गुण"
+  tabAnimate = "एनिमेट"
+  tabScene = "दृश्य"
+  catAll = "सभी"
+  catPosition = "स्थिति"
+  catRotation = "घुमाव"
+  catScale = "आकार"
+  catColor = "रंग"
+  appLanguageLabel = "ऐप भाषा"
+  replayTutorialBtn = "ट्यूटोरियल फिर से चलाएं"
+  compatibilityModeLabel = "टैबलेट संगतता मोड (H.264 Baseline 3.1)"
+  tutorialSkip = "छोड़ें"
+  tutorialPrevious = "पिछला"
+  tutorialNext = "अगला"
+  tutorialFinish = "समाप्त"
+  tutorialStepOf = "चरण"
+  inspectorTabLabels = mapOf(
+    InspectorTab.PROPERTIES to "गुण",
+    InspectorTab.ANIMATE to "एनिमेट",
+    InspectorTab.SCENE to "दृश्य",
+  )
+}

@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.McnArchiveCodec
 import com.example.data.ProjectRepository
 import com.example.engine.AnimationEvaluator
 import com.example.engine.AssetCache
@@ -16,6 +17,9 @@ import com.example.engine.MotionRecorderProcessor
 import com.example.engine.MotionSample
 import com.example.engine.Mp4ExportConfig
 import com.example.engine.SceneRenderer
+import com.example.i18n.AppLanguage
+import com.example.i18n.LocaleResolver
+import com.example.i18n.StringsProvider
 import com.example.model.AnimationPreset
 import com.example.model.AnimationTrack
 import com.example.model.AspectPreset
@@ -107,6 +111,13 @@ data class StudioUiState(
   val snapToGuides: Boolean = true,
   val gridSizePx: Float = 40f,
   val darkTheme: Boolean = true,
+  val appLanguagePref: AppLanguage = AppLanguage.AUTO,
+  val resolvedLanguage: AppLanguage = AppLanguage.EN,
+  val hasCompletedTutorial: Boolean = false,
+  val showTutorial: Boolean = false,
+  val currentTutorialStep: Int = 0,
+  val pendingEncryptedMcnUri: String? = null,
+  val mcnPasswordError: String? = null,
   val showLeftPanel: Boolean = true,
   val showRightPanel: Boolean = true,
   val showTimeline: Boolean = true,
@@ -166,6 +177,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   init {
     viewModelScope.launch {
       val prefs = repository.loadPreferences()
+      val sysLocales = LocaleResolver.getSystemLocaleTags(getApplication())
+      val langPref = AppLanguage.fromCode(prefs.languageCode)
+      val resolvedLang = LocaleResolver.resolveLanguage(prefs.languageCode, sysLocales)
       val recent = repository.listRecentProjects()
       val presets = repository.loadCustomPresets()
       val stickers = repository.loadCustomStickers()
@@ -179,6 +193,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         it.copy(
           project = initialProject,
           darkTheme = prefs.darkTheme,
+          appLanguagePref = langPref,
+          resolvedLanguage = resolvedLang,
+          hasCompletedTutorial = prefs.hasCompletedTutorial,
+          showTutorial = !prefs.hasCompletedTutorial,
           recentProjects = refreshedRecent,
           customPresets = presets,
           customStickers = stickers,
@@ -416,7 +434,166 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
-  // --- Theme & Workspace Panels ---
+  // --- Language, Onboarding Tutorial, Theme & Workspace Panels ---
+
+  fun setAppLanguage(language: AppLanguage) {
+    val sysLocales = LocaleResolver.getSystemLocaleTags(getApplication())
+    val resolved = LocaleResolver.resolveLanguage(language.code, sysLocales)
+    _uiState.update { it.copy(appLanguagePref = language, resolvedLanguage = resolved) }
+    viewModelScope.launch {
+      val prefs = repository.loadPreferences()
+      repository.savePreferences(prefs.copy(languageCode = language.code))
+    }
+    showBanner(resolved.nativeName)
+  }
+
+  fun startTutorial() {
+    _uiState.update {
+      it.copy(
+        showTutorial = true,
+        currentTutorialStep = 0,
+        showLeftPanel = true,
+        showRightPanel = true,
+        showTimeline = true,
+      )
+    }
+  }
+
+  fun setTutorialStep(stepIndex: Int) {
+    val clamped = stepIndex.coerceIn(0, 9)
+    _uiState.update { cur ->
+      val needLeft = if (clamped == 2) true else cur.showLeftPanel
+      val needRight = if (clamped in listOf(3, 5, 6, 7)) true else cur.showRightPanel
+      val needTimeline = if (clamped == 4) true else cur.showTimeline
+      val targetTab = when (clamped) {
+        3 -> InspectorTab.PROPERTIES
+        5, 6, 7 -> InspectorTab.ANIMATE
+        else -> cur.activeInspectorTab
+      }
+      cur.copy(
+        currentTutorialStep = clamped,
+        showLeftPanel = needLeft,
+        showRightPanel = needRight,
+        showTimeline = needTimeline,
+        activeInspectorTab = targetTab,
+      )
+    }
+  }
+
+  fun completeTutorial() {
+    _uiState.update { it.copy(showTutorial = false, hasCompletedTutorial = true) }
+    viewModelScope.launch {
+      val prefs = repository.loadPreferences()
+      repository.savePreferences(prefs.copy(hasCompletedTutorial = true))
+    }
+  }
+
+  // --- Native .mcn Project File Export & Import ---
+
+  fun exportMcnToUri(destUri: Uri, password: String? = null) {
+    val strings = StringsProvider.forLanguage(_uiState.value.resolvedLanguage)
+    viewModelScope.launch {
+      repository.exportMcnToUri(_uiState.value.project, destUri, password, renderer)
+        .onSuccess { bytesWritten ->
+          val recent = repository.listRecentProjects()
+          _uiState.update { it.copy(recentProjects = recent, lastSavedAt = System.currentTimeMillis()) }
+          val kb = (bytesWritten / 1024L).coerceAtLeast(1L)
+          showBanner("${strings.mcnExportSuccess} (${kb} KB)")
+        }
+        .onFailure { err ->
+          showBanner(err.message ?: strings.mcnCorruptedError)
+        }
+    }
+  }
+
+  fun beginImportMcnFromUri(sourceUri: Uri) {
+    val strings = StringsProvider.forLanguage(_uiState.value.resolvedLanguage)
+    viewModelScope.launch {
+      when (val hdr = repository.inspectMcnUri(sourceUri)) {
+        is McnArchiveCodec.McnHeaderInspection.Valid -> {
+          if (hdr.isEncrypted) {
+            _uiState.update {
+              it.copy(pendingEncryptedMcnUri = sourceUri.toString(), mcnPasswordError = null)
+            }
+          } else {
+            executeImportMcn(sourceUri, password = null)
+          }
+        }
+        is McnArchiveCodec.McnHeaderInspection.UnsupportedVersion -> {
+          showBanner(strings.mcnUnsupportedVersionError)
+        }
+        is McnArchiveCodec.McnHeaderInspection.Corrupted -> {
+          showBanner("${strings.mcnCorruptedError} (${hdr.reason})")
+        }
+      }
+    }
+  }
+
+  fun submitMcnImportPassword(password: String) {
+    val uriStr = _uiState.value.pendingEncryptedMcnUri ?: return
+    val uri = Uri.parse(uriStr)
+    viewModelScope.launch {
+      executeImportMcn(uri, password)
+    }
+  }
+
+  fun dismissMcnPasswordPrompt() {
+    _uiState.update { it.copy(pendingEncryptedMcnUri = null, mcnPasswordError = null) }
+  }
+
+  private suspend fun executeImportMcn(uri: Uri, password: String?) {
+    val strings = StringsProvider.forLanguage(_uiState.value.resolvedLanguage)
+    stopPlayback()
+    cancelRecording()
+    when (val res = repository.importMcnFromUri(uri, password, renderer)) {
+      is McnArchiveCodec.McnDecodeResult.Success -> {
+        val loaded = res.payload.project
+        val recent = repository.listRecentProjects()
+        val stickers = repository.loadCustomStickers()
+        undoStack.clear(); redoStack.clear()
+        _uiState.update {
+          it.copy(
+            project = loaded,
+            recentProjects = recent,
+            customStickers = stickers,
+            pendingEncryptedMcnUri = null,
+            mcnPasswordError = null,
+            selectedObjectIds = loaded.objects.firstOrNull { o -> o.type != ObjectType.GROUP }?.let { o -> setOf(o.id) } ?: emptySet(),
+            currentTimeMs = 0L,
+            canvasZoom = 1f,
+            canvasPanX = 0f,
+            canvasPanY = 0f,
+            canUndo = false,
+            canRedo = false,
+            lastSavedAt = loaded.updatedAt,
+          )
+        }
+        showBanner("${strings.mcnImportSuccess}: ${loaded.name}")
+      }
+      is McnArchiveCodec.McnDecodeResult.PasswordRequired -> {
+        _uiState.update {
+          it.copy(pendingEncryptedMcnUri = uri.toString(), mcnPasswordError = null)
+        }
+      }
+      is McnArchiveCodec.McnDecodeResult.WrongPassword -> {
+        _uiState.update {
+          it.copy(mcnPasswordError = strings.mcnWrongPasswordError)
+        }
+      }
+      is McnArchiveCodec.McnDecodeResult.UnsupportedVersion -> {
+        _uiState.update { it.copy(pendingEncryptedMcnUri = null, mcnPasswordError = null) }
+        showBanner(strings.mcnUnsupportedVersionError)
+      }
+      is McnArchiveCodec.McnDecodeResult.Corrupted -> {
+        _uiState.update { it.copy(pendingEncryptedMcnUri = null, mcnPasswordError = null) }
+        showBanner("${strings.mcnCorruptedError} (${res.reason})")
+      }
+    }
+  }
+
+  fun onTrimMemory() {
+    assetCache.trimToMinimum()
+  }
 
   fun toggleDarkTheme() {
     val next = !_uiState.value.darkTheme
@@ -1215,7 +1392,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
-  // --- Object Editing & Auto-Keyframe ---
+  // --- Object Editing, Direct Manipulation & Auto-Keyframe ---
 
   fun updateSelectedObject(recordUndo: Boolean = true, updater: (SceneObject) -> SceneObject) {
     val primaryId = _uiState.value.primarySelectedObject?.id ?: return
@@ -1226,48 +1403,80 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     val state = _uiState.value
     val timeMs = state.currentTimeMs
     val autoKf = state.autoKeyframeEnabled
-    val easing = state.selectedEasing
+
+    // Route live edits cleanly to Motion Recorder when actively recording this object!
+    if (state.recordingState == RecordingState.RECORDING && state.recordingObjectId == objectId) {
+      val curLive = state.liveRecordingTransform ?: return
+      val rawObj = state.project.objects.firstOrNull { it.id == objectId } ?: return
+      if (rawObj.locked) return
+
+      val hydrated = rawObj.copy(
+        x = curLive.x,
+        y = curLive.y,
+        width = curLive.width,
+        height = curLive.height,
+        rotation = curLive.rotation,
+        scaleX = curLive.scaleX,
+        scaleY = curLive.scaleY,
+        opacity = curLive.opacity,
+        fillColor = if (rawObj.type == ObjectType.TEXT) rawObj.fillColor else curLive.fillColor,
+        textColor = if (rawObj.type == ObjectType.TEXT) curLive.fillColor else rawObj.textColor,
+        strokeColor = curLive.strokeColor,
+      )
+      val edited = updater(hydrated)
+      val editedFill = if (edited.type == ObjectType.TEXT) edited.textColor else edited.fillColor
+      captureLiveRecordingGesture(
+        x = edited.x,
+        y = edited.y,
+        width = edited.width,
+        height = edited.height,
+        rotation = edited.rotation,
+        scaleX = edited.scaleX,
+        scaleY = edited.scaleY,
+        opacity = edited.opacity,
+        fillColor = editedFill,
+        strokeColor = edited.strokeColor,
+      )
+      // Persist any non-keyframe styling/typography/effect/visibility edits immediately too
+      mutateProject(recordUndo = false) { proj ->
+        proj.copy(objects = proj.objects.map { o ->
+          if (o.id != objectId) o else edited.copy(track = o.track)
+        })
+      }
+      return
+    }
 
     mutateProject(recordUndo = recordUndo) { proj ->
       proj.copy(
         objects = proj.objects.map { obj ->
           if (obj.id != objectId || obj.locked) obj
           else {
-            val next = updater(obj)
-            if (!autoKf) next else applyAutoKeyframes(obj, next, timeMs, easing)
+            val beforeEval = AnimationEvaluator.evaluateLocal(obj, timeMs)
+            val hydrated = obj.copy(
+              x = beforeEval.x,
+              y = beforeEval.y,
+              width = beforeEval.width,
+              height = beforeEval.height,
+              rotation = beforeEval.rotation,
+              scaleX = beforeEval.scaleX,
+              scaleY = beforeEval.scaleY,
+              opacity = beforeEval.opacity,
+              fillColor = if (obj.type == ObjectType.TEXT) obj.fillColor else beforeEval.fillColor,
+              textColor = if (obj.type == ObjectType.TEXT) beforeEval.fillColor else obj.textColor,
+              strokeColor = beforeEval.strokeColor,
+            )
+            val edited = updater(hydrated)
+            AnimationEvaluator.applyDirectEdits(
+              obj = obj,
+              beforeEval = beforeEval,
+              editedObj = edited,
+              timeMs = timeMs,
+              autoKeyframe = autoKf,
+            )
           }
         }
       )
     }
-  }
-
-  private fun applyAutoKeyframes(
-    oldObj: SceneObject,
-    newObj: SceneObject,
-    timeMs: Long,
-    easing: EasingType,
-  ): SceneObject {
-    var kfs = newObj.track.keyframes
-    fun maybeUpsert(prop: KeyframeProperty, oldV: Float, newV: Float) {
-      if (kotlin.math.abs(oldV - newV) > 0.001f) {
-        kfs = upsertKeyframeInList(kfs, Keyframe(timeMs = timeMs, property = prop, value = newV, easing = easing))
-      }
-    }
-    maybeUpsert(KeyframeProperty.X, oldObj.x, newObj.x)
-    maybeUpsert(KeyframeProperty.Y, oldObj.y, newObj.y)
-    maybeUpsert(KeyframeProperty.WIDTH, oldObj.width, newObj.width)
-    maybeUpsert(KeyframeProperty.HEIGHT, oldObj.height, newObj.height)
-    maybeUpsert(KeyframeProperty.ROTATION, oldObj.rotation, newObj.rotation)
-    maybeUpsert(KeyframeProperty.SCALE_X, oldObj.scaleX, newObj.scaleX)
-    maybeUpsert(KeyframeProperty.SCALE_Y, oldObj.scaleY, newObj.scaleY)
-    maybeUpsert(KeyframeProperty.OPACITY, oldObj.opacity, newObj.opacity)
-    if (oldObj.fillColor != newObj.fillColor) {
-      kfs = upsertKeyframeInList(kfs, Keyframe(timeMs = timeMs, property = KeyframeProperty.FILL_COLOR, colorValue = newObj.fillColor, easing = easing))
-    }
-    if (oldObj.strokeColor != newObj.strokeColor) {
-      kfs = upsertKeyframeInList(kfs, Keyframe(timeMs = timeMs, property = KeyframeProperty.STROKE_COLOR, colorValue = newObj.strokeColor, easing = easing))
-    }
-    return newObj.copy(track = newObj.track.copy(keyframes = kfs))
   }
 
   private fun upsertKeyframeInList(list: List<Keyframe>, kf: Keyframe): List<Keyframe> {
@@ -1408,7 +1617,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
   fun selectKeyframeTime(timeMs: Long?) = _uiState.update { it.copy(selectedKeyframeTimeMs = timeMs) }
 
-  fun applyAnimationPreset(preset: AnimationPreset, durationMs: Long = 1000L) {
+  fun applyAnimationPreset(
+    preset: AnimationPreset,
+    durationMs: Long = 1000L,
+    intensity: Float = 1f,
+    secondaryColor: Int = 0xFFF43F5E.toInt(),
+  ) {
     val state = _uiState.value
     val obj = state.primarySelectedObject ?: run {
       showBanner("Select an object first")
@@ -1422,7 +1636,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
       durationMs = durationMs,
       canvasWidth = state.project.canvasWidth,
       canvasHeight = state.project.canvasHeight,
+      intensity = intensity,
+      secondaryColor = secondaryColor,
     )
+    val recommendedLoop = MotionRecorderProcessor.recommendedLoopModeForPreset(preset)
     mutateProject { proj ->
       val requiredDur = max(proj.durationMs, startMs + durationMs)
       proj.copy(
@@ -1431,12 +1648,18 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
           if (o.id != obj.id) o else {
             var merged = o.track.keyframes
             newKfs.forEach { merged = upsertKeyframeInList(merged, it) }
-            o.copy(track = o.track.copy(keyframes = merged))
+            val nextLoop = if (o.track.loopMode == LoopMode.NONE && recommendedLoop != LoopMode.NONE) {
+              recommendedLoop
+            } else {
+              o.track.loopMode
+            }
+            o.copy(track = o.track.copy(keyframes = merged, loopMode = nextLoop))
           }
         },
       )
     }
-    showBanner("Applied \"${preset.label}\" preset")
+    val strings = StringsProvider.forLanguage(state.resolvedLanguage)
+    showBanner(strings.presetLabels[preset] ?: preset.label)
   }
 
   fun clearObjectTrack(objectId: String) {
@@ -1522,10 +1745,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         timeMs = startMs,
         x = initialEval.x,
         y = initialEval.y,
+        width = initialEval.width,
+        height = initialEval.height,
         rotation = initialEval.rotation,
         scaleX = initialEval.scaleX,
         scaleY = initialEval.scaleY,
         opacity = initialEval.opacity,
+        fillColor = initialEval.fillColor,
+        strokeColor = initialEval.strokeColor,
       )
     )
 
@@ -1572,10 +1799,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 timeMs = newTimeMs,
                 x = tr.x,
                 y = tr.y,
+                width = tr.width,
+                height = tr.height,
                 rotation = tr.rotation,
                 scaleX = tr.scaleX,
                 scaleY = tr.scaleY,
                 opacity = tr.opacity,
+                fillColor = tr.fillColor,
+                strokeColor = tr.strokeColor,
               )
             )
           }
@@ -1597,10 +1828,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   fun captureLiveRecordingGesture(
     x: Float? = null,
     y: Float? = null,
+    width: Float? = null,
+    height: Float? = null,
     rotation: Float? = null,
     scaleX: Float? = null,
     scaleY: Float? = null,
     opacity: Float? = null,
+    fillColor: Int? = null,
+    strokeColor: Int? = null,
   ) {
     val st = _uiState.value
     if (st.recordingState != RecordingState.RECORDING) return
@@ -1608,10 +1843,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     val updated = cur.copy(
       x = x ?: cur.x,
       y = y ?: cur.y,
+      width = (width ?: cur.width).coerceIn(8f, 3840f),
+      height = (height ?: cur.height).coerceIn(8f, 3840f),
       rotation = rotation ?: cur.rotation,
       scaleX = (scaleX ?: cur.scaleX).coerceIn(0.08f, 6f),
       scaleY = (scaleY ?: cur.scaleY).coerceIn(0.08f, 6f),
       opacity = (opacity ?: cur.opacity).coerceIn(0.02f, 1f),
+      fillColor = fillColor ?: cur.fillColor,
+      strokeColor = strokeColor ?: cur.strokeColor,
     )
     val t = recordStartTimelineMs + st.recordingElapsedMs
     recordedSamples.add(
@@ -1619,10 +1858,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         timeMs = t,
         x = updated.x,
         y = updated.y,
+        width = updated.width,
+        height = updated.height,
         rotation = updated.rotation,
         scaleX = updated.scaleX,
         scaleY = updated.scaleY,
         opacity = updated.opacity,
+        fillColor = updated.fillColor,
+        strokeColor = updated.strokeColor,
       )
     )
     val pt = NormalizedPoint(updated.x / st.project.canvasWidth, updated.y / st.project.canvasHeight)
@@ -1690,10 +1933,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
           timeMs = endTimeMs,
           x = tr.x,
           y = tr.y,
+          width = tr.width,
+          height = tr.height,
           rotation = tr.rotation,
           scaleX = tr.scaleX,
           scaleY = tr.scaleY,
           opacity = tr.opacity,
+          fillColor = tr.fillColor,
+          strokeColor = tr.strokeColor,
         )
       )
     }

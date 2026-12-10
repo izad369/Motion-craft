@@ -60,11 +60,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.i18n.LocalAppStrings
 import com.example.model.ObjectType
 import com.example.model.SceneObject
 import com.example.ui.theme.StudioKeyframeAmber
@@ -91,8 +95,10 @@ fun LayersPanel(
   onQuickAddText: () -> Unit,
   onQuickAddSticker: () -> Unit,
   onCollapsePanel: () -> Unit,
+  onReportBounds: (TutorialTarget, Rect) -> Unit = { _, _ -> },
   modifier: Modifier = Modifier,
 ) {
+  val strings = LocalAppStrings.current
   var renameTarget by remember { mutableStateOf<SceneObject?>(null) }
   var showAddMenu by remember { mutableStateOf(false) }
 
@@ -104,7 +110,9 @@ fun LayersPanel(
   Surface(
     color = MaterialTheme.colorScheme.surface,
     tonalElevation = 1.dp,
-    modifier = modifier.fillMaxHeight(),
+    modifier = modifier
+      .fillMaxHeight()
+      .onGloballyPositioned { coords -> onReportBounds(TutorialTarget.LAYERS_PANEL, coords.boundsInRoot()) },
   ) {
     Column(modifier = Modifier.fillMaxHeight()) {
       // Panel Header
@@ -117,7 +125,7 @@ fun LayersPanel(
       ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
           Icon(Icons.Default.Layers, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-          Text("Layers", style = MaterialTheme.typography.titleMedium)
+          Text(strings.layersTitle, style = MaterialTheme.typography.titleMedium)
           Text(
             text = "${state.project.objects.size}",
             style = MaterialTheme.typography.labelSmall,
@@ -133,13 +141,13 @@ fun LayersPanel(
               Icon(Icons.Default.Add, contentDescription = "Add Layer", modifier = Modifier.size(20.dp))
             }
             DropdownMenu(expanded = showAddMenu, onDismissRequest = { showAddMenu = false }) {
-              DropdownMenuItem(text = { Text("Add Text Layer") }, leadingIcon = { Icon(Icons.Default.TextFields, null) }, onClick = { showAddMenu = false; onQuickAddText() })
-              DropdownMenuItem(text = { Text("Add Shape Layer") }, leadingIcon = { Icon(Icons.Default.Category, null) }, onClick = { showAddMenu = false; onQuickAddShape() })
-              DropdownMenuItem(text = { Text("Add Sticker Layer") }, leadingIcon = { Icon(Icons.Default.AutoAwesome, null) }, onClick = { showAddMenu = false; onQuickAddSticker() })
+              DropdownMenuItem(text = { Text(strings.addTextLayer) }, leadingIcon = { Icon(Icons.Default.TextFields, null) }, onClick = { showAddMenu = false; onQuickAddText() })
+              DropdownMenuItem(text = { Text(strings.addShapeLayer) }, leadingIcon = { Icon(Icons.Default.Category, null) }, onClick = { showAddMenu = false; onQuickAddShape() })
+              DropdownMenuItem(text = { Text(strings.addStickerLayer) }, leadingIcon = { Icon(Icons.Default.AutoAwesome, null) }, onClick = { showAddMenu = false; onQuickAddSticker() })
             }
           }
           IconButton(onClick = onCollapsePanel, modifier = Modifier.size(36.dp)) {
-            Icon(Icons.Default.ChevronLeft, contentDescription = "Collapse Layers Panel", modifier = Modifier.size(20.dp))
+            Icon(Icons.Default.ChevronLeft, contentDescription = strings.toggleLayersDesc, modifier = Modifier.size(20.dp))
           }
         }
       }
@@ -164,11 +172,11 @@ fun LayersPanel(
         ) {
           Icon(
             if (multi) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
-            contentDescription = "Multi-select",
+            contentDescription = strings.multiShort,
             modifier = Modifier.size(15.dp),
             tint = if (multi) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
           )
-          Text("Multi", style = MaterialTheme.typography.labelSmall)
+          Text(strings.multiShort, style = MaterialTheme.typography.labelSmall)
         }
 
         val canGroup = state.selectedObjects.count { it.type != ObjectType.GROUP } >= 2
@@ -183,8 +191,8 @@ fun LayersPanel(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
           ) {
-            Icon(Icons.Default.GroupWork, contentDescription = "Group", modifier = Modifier.size(15.dp))
-            Text("Group", style = MaterialTheme.typography.labelSmall)
+            Icon(Icons.Default.GroupWork, contentDescription = strings.groupShort, modifier = Modifier.size(15.dp))
+            Text(strings.groupShort, style = MaterialTheme.typography.labelSmall)
           }
         }
         if (canUngroup) {
@@ -196,7 +204,7 @@ fun LayersPanel(
               .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            Text("Ungroup", style = MaterialTheme.typography.labelSmall)
+            Text(strings.ungroupShort, style = MaterialTheme.typography.labelSmall)
           }
         }
       }
@@ -213,9 +221,9 @@ fun LayersPanel(
         ) {
           Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon(Icons.Default.Layers, contentDescription = null, modifier = Modifier.size(36.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f))
-            Text("No Layers Yet", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(strings.noLayersTitle, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(
-              "Add an Image, GIF, Text, Shape, or Sticker from the top bar.",
+              strings.noLayersSubtitle,
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -262,16 +270,16 @@ fun LayersPanel(
           verticalAlignment = Alignment.CenterVertically,
         ) {
           IconButton(onClick = { onBringForward(sel.id) }, modifier = Modifier.size(36.dp)) {
-            Icon(Icons.Default.ArrowUpward, contentDescription = "Bring Forward", modifier = Modifier.size(18.dp))
+            Icon(Icons.Default.ArrowUpward, contentDescription = strings.bringForward, modifier = Modifier.size(18.dp))
           }
           IconButton(onClick = { onSendBackward(sel.id) }, modifier = Modifier.size(36.dp)) {
-            Icon(Icons.Default.ArrowDownward, contentDescription = "Send Backward", modifier = Modifier.size(18.dp))
+            Icon(Icons.Default.ArrowDownward, contentDescription = strings.sendBackward, modifier = Modifier.size(18.dp))
           }
           IconButton(onClick = { onDuplicateObject(sel.id) }, modifier = Modifier.size(36.dp)) {
-            Icon(Icons.Default.ContentCopy, contentDescription = "Duplicate Layer", modifier = Modifier.size(18.dp))
+            Icon(Icons.Default.ContentCopy, contentDescription = strings.duplicate, modifier = Modifier.size(18.dp))
           }
           IconButton(onClick = { onDeleteObject(sel.id) }, modifier = Modifier.size(36.dp)) {
-            Icon(Icons.Default.Delete, contentDescription = "Delete Layer", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
+            Icon(Icons.Default.Delete, contentDescription = strings.delete, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
           }
         }
       }
@@ -282,23 +290,23 @@ fun LayersPanel(
     var draft by remember(target.id) { mutableStateOf(target.name) }
     AlertDialog(
       onDismissRequest = { renameTarget = null },
-      title = { Text("Rename Layer") },
+      title = { Text(strings.renameLayerTitle) },
       text = {
         OutlinedTextField(
           value = draft,
           onValueChange = { draft = it },
           singleLine = true,
-          label = { Text("Layer Name") },
+          label = { Text(strings.layerNameLabel) },
         )
       },
       confirmButton = {
         TextButton(onClick = {
           onRenameObject(target.id, draft)
           renameTarget = null
-        }) { Text("Save") }
+        }) { Text(strings.save) }
       },
       dismissButton = {
-        TextButton(onClick = { renameTarget = null }) { Text("Cancel") }
+        TextButton(onClick = { renameTarget = null }) { Text(strings.cancel) }
       },
     )
   }
@@ -321,6 +329,7 @@ private fun LayerRowItem(
   onBringToFront: () -> Unit,
   onSendToBack: () -> Unit,
 ) {
+  val strings = LocalAppStrings.current
   var showMenu by remember { mutableStateOf(false) }
 
   val typeIcon = when (obj.type) {
@@ -378,7 +387,7 @@ private fun LayerRowItem(
                 .background(if (obj.track.hasRecordedMotion) StudioRecordRed else StudioKeyframeAmber)
             )
             Text(
-              text = if (obj.track.hasRecordedMotion) "Recorded" else "${obj.track.keyframes.map { it.timeMs }.distinct().size} KF",
+              text = if (obj.track.hasRecordedMotion) strings.recordedBadge else "${obj.track.keyframes.map { it.timeMs }.distinct().size} ${strings.kfShort}",
               style = MaterialTheme.typography.labelSmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -398,7 +407,7 @@ private fun LayerRowItem(
     IconButton(onClick = onToggleVisibility, modifier = Modifier.size(30.dp)) {
       Icon(
         imageVector = if (obj.visible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-        contentDescription = if (obj.visible) "Hide Layer" else "Show Layer",
+        contentDescription = obj.name,
         modifier = Modifier.size(15.dp),
         tint = if (obj.visible) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
       )
@@ -406,7 +415,7 @@ private fun LayerRowItem(
     IconButton(onClick = onToggleLock, modifier = Modifier.size(30.dp)) {
       Icon(
         imageVector = if (obj.locked) Icons.Default.Lock else Icons.Default.LockOpen,
-        contentDescription = if (obj.locked) "Unlock Layer" else "Lock Layer",
+        contentDescription = obj.name,
         modifier = Modifier.size(15.dp),
         tint = if (obj.locked) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
       )
@@ -414,19 +423,19 @@ private fun LayerRowItem(
 
     Box {
       IconButton(onClick = { showMenu = true }, modifier = Modifier.size(30.dp)) {
-        Icon(Icons.Default.MoreVert, contentDescription = "Layer Options", modifier = Modifier.size(16.dp))
+        Icon(Icons.Default.MoreVert, contentDescription = obj.name, modifier = Modifier.size(16.dp))
       }
       DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-        DropdownMenuItem(text = { Text("Rename") }, leadingIcon = { Icon(Icons.Default.Edit, null) }, onClick = { showMenu = false; onRename() })
-        DropdownMenuItem(text = { Text("Duplicate") }, leadingIcon = { Icon(Icons.Default.ContentCopy, null) }, onClick = { showMenu = false; onDuplicate() })
+        DropdownMenuItem(text = { Text(strings.rename) }, leadingIcon = { Icon(Icons.Default.Edit, null) }, onClick = { showMenu = false; onRename() })
+        DropdownMenuItem(text = { Text(strings.duplicate) }, leadingIcon = { Icon(Icons.Default.ContentCopy, null) }, onClick = { showMenu = false; onDuplicate() })
         HorizontalDivider()
-        DropdownMenuItem(text = { Text("Bring Forward") }, onClick = { showMenu = false; onMoveUp() })
-        DropdownMenuItem(text = { Text("Send Backward") }, onClick = { showMenu = false; onMoveDown() })
-        DropdownMenuItem(text = { Text("Bring to Front") }, onClick = { showMenu = false; onBringToFront() })
-        DropdownMenuItem(text = { Text("Send to Back") }, onClick = { showMenu = false; onSendToBack() })
+        DropdownMenuItem(text = { Text(strings.bringForward) }, onClick = { showMenu = false; onMoveUp() })
+        DropdownMenuItem(text = { Text(strings.sendBackward) }, onClick = { showMenu = false; onMoveDown() })
+        DropdownMenuItem(text = { Text(strings.bringToFront) }, onClick = { showMenu = false; onBringToFront() })
+        DropdownMenuItem(text = { Text(strings.sendToBack) }, onClick = { showMenu = false; onSendToBack() })
         HorizontalDivider()
         DropdownMenuItem(
-          text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+          text = { Text(strings.delete, color = MaterialTheme.colorScheme.error) },
           leadingIcon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) },
           onClick = { showMenu = false; onDelete() },
         )

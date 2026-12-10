@@ -65,16 +65,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.i18n.LocalAppStrings
 import com.example.model.ObjectType
 import com.example.ui.theme.StudioCyan
 import com.example.ui.theme.StudioKeyframeAmber
@@ -139,8 +143,10 @@ fun TimelinePanel(
   onToggleAudioMute: (String) -> Unit,
   onDeleteAudioClip: (String) -> Unit,
   onCollapseTimeline: () -> Unit,
+  onReportBounds: (TutorialTarget, Rect) -> Unit = { _, _ -> },
   modifier: Modifier = Modifier,
 ) {
+  val strings = LocalAppStrings.current
   var showSpeedMenu by remember { mutableStateOf(false) }
   val hScroll = rememberScrollState()
   val vScroll = rememberScrollState()
@@ -160,7 +166,9 @@ fun TimelinePanel(
   Surface(
     color = MaterialTheme.colorScheme.surface,
     tonalElevation = 2.dp,
-    modifier = modifier.fillMaxWidth(),
+    modifier = modifier
+      .fillMaxWidth()
+      .onGloballyPositioned { coords -> onReportBounds(TutorialTarget.TIMELINE, coords.boundsInRoot()) },
   ) {
     Column(modifier = Modifier.fillMaxSize()) {
       // Transport & Recording Control Strip
@@ -177,7 +185,7 @@ fun TimelinePanel(
         val isRec = state.recordingState != RecordingState.IDLE
         if (!isRec) {
           TransportPill(
-            label = "REC",
+            label = strings.recordBtn,
             icon = Icons.Default.FiberManualRecord,
             bg = StudioRecordRed,
             fg = Color.White,
@@ -186,7 +194,7 @@ fun TimelinePanel(
           )
         } else {
           TransportPill(
-            label = "STOP",
+            label = strings.stopBtn,
             icon = Icons.Default.Stop,
             bg = StudioRecordRed,
             fg = Color.White,
@@ -195,33 +203,33 @@ fun TimelinePanel(
           )
           TransportIconBtn(
             icon = if (state.recordingState == RecordingState.RECORDING) Icons.Default.Pause else Icons.Default.PlayArrow,
-            desc = if (state.recordingState == RecordingState.RECORDING) "Pause Recording" else "Resume Recording",
+            desc = if (state.recordingState == RecordingState.RECORDING) strings.pauseBtn else strings.resumeBtn,
             onClick = {
               if (state.recordingState == RecordingState.RECORDING) onPauseRecording() else onResumeRecording()
             },
           )
-          TransportTextBtn("Cancel", onCancelRecording)
+          TransportTextBtn(strings.cancel, onCancelRecording)
         }
 
-        TransportIconBtn(Icons.Default.Replay, "Record Again", onClick = onRecordAgain)
-        TransportTextBtn("Replay", onReplayRecorded)
+        TransportIconBtn(Icons.Default.Replay, strings.recordAgainBtn, onClick = onRecordAgain)
+        TransportTextBtn(strings.replayBtn, onReplayRecorded)
 
         VerticalDivider(modifier = Modifier.height(24.dp))
 
         // Playback Transport cluster
-        TransportIconBtn(Icons.Default.SkipPrevious, "Jump to Start") { onSeekTo(0L) }
-        TransportIconBtn(Icons.Default.FastRewind, "Previous Frame") { onStepFrame(-1) }
+        TransportIconBtn(Icons.Default.SkipPrevious, strings.inShort) { onSeekTo(0L) }
+        TransportIconBtn(Icons.Default.FastRewind, strings.tutorialPrevious) { onStepFrame(-1) }
         TransportIconBtn(
           icon = if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-          desc = if (state.isPlaying) "Pause" else "Play",
+          desc = if (state.isPlaying) strings.pauseBtn else strings.playBtn,
           tint = MaterialTheme.colorScheme.primary,
           tag = "timeline_play_button",
           onClick = onPlayPause,
         )
-        TransportIconBtn(Icons.Default.Stop, "Stop Playback", onClick = onStopPlayback)
-        TransportIconBtn(Icons.Default.FastForward, "Next Frame") { onStepFrame(1) }
-        TransportIconBtn(Icons.Default.SkipNext, "Jump to End") { onSeekTo(state.project.durationMs) }
-        TransportIconBtn(Icons.Default.RestartAltIcon, "Restart Playback", onClick = onRestartPlayback)
+        TransportIconBtn(Icons.Default.Stop, strings.stopBtn, onClick = onStopPlayback)
+        TransportIconBtn(Icons.Default.FastForward, strings.tutorialNext) { onStepFrame(1) }
+        TransportIconBtn(Icons.Default.SkipNext, strings.outShort) { onSeekTo(state.project.durationMs) }
+        TransportIconBtn(Icons.Default.RestartAltIcon, strings.replayBtn, onClick = onRestartPlayback)
 
         // Speed selector
         Box {
@@ -229,7 +237,7 @@ fun TimelinePanel(
           DropdownMenu(expanded = showSpeedMenu, onDismissRequest = { showSpeedMenu = false }) {
             listOf(0.25f, 0.5f, 1f, 1.5f, 2f).forEach { sp ->
               DropdownMenuItem(
-                text = { Text("${sp}x Speed") },
+                text = { Text("${sp}x ${strings.speedLabel}") },
                 onClick = { showSpeedMenu = false; onSetSpeed(sp) },
               )
             }
@@ -239,7 +247,7 @@ fun TimelinePanel(
         // Loop toggle
         TransportIconBtn(
           icon = Icons.Default.Loop,
-          desc = "Loop Playback",
+          desc = strings.loopingLabel,
           tint = if (state.loopPlayback) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
           onClick = onToggleLoop,
         )
@@ -257,7 +265,7 @@ fun TimelinePanel(
 
         // Add Keyframe shortcut
         TransportPill(
-          label = "+ Keyframe",
+          label = strings.addKeyframeShort,
           icon = Icons.Default.Diamond,
           bg = StudioKeyframeAmber,
           fg = Color.Black,
@@ -267,7 +275,7 @@ fun TimelinePanel(
 
         // Insert new objects at current playhead toggle
         TransportTogglePill(
-          label = "At Playhead",
+          label = strings.atPlayhead,
           icon = Icons.Default.Schedule,
           active = state.insertAtPlayhead,
           tag = "timeline_insert_at_playhead_button",
@@ -277,15 +285,15 @@ fun TimelinePanel(
         // Quick Set Start / End shortcuts for selected object
         val selObj = state.primarySelectedObject
         if (selObj != null && selObj.type != ObjectType.GROUP) {
-          TransportTextBtn("In") { onAppearAtPlayhead(selObj.id) }
-          TransportTextBtn("Out") { onDisappearAtPlayhead(selObj.id) }
+          TransportTextBtn(strings.inShort) { onAppearAtPlayhead(selObj.id) }
+          TransportTextBtn(strings.outShort) { onDisappearAtPlayhead(selObj.id) }
         }
 
         // Delete Selected Keyframe shortcut
         if (selObj != null && state.selectedKeyframeTimeMs != null) {
           TransportIconBtn(
             icon = Icons.Default.Delete,
-            desc = "Delete Selected Keyframe",
+            desc = strings.delete,
             tint = MaterialTheme.colorScheme.error,
           ) {
             onDeleteKeyframesAtTime(selObj.id, state.selectedKeyframeTimeMs)
@@ -299,7 +307,7 @@ fun TimelinePanel(
           CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
         } else {
           TransportPill(
-            label = "+ Audio",
+            label = strings.addAudioShort,
             icon = Icons.Default.MusicNote,
             bg = MaterialTheme.colorScheme.secondaryContainer,
             fg = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -311,9 +319,9 @@ fun TimelinePanel(
         Spacer(Modifier.width(4.dp))
 
         // Timeline zoom
-        TransportIconBtn(Icons.Default.ZoomOut, "Zoom Out Timeline") { onSetTimelineZoom(pxPerSec * 0.8f) }
-        TransportIconBtn(Icons.Default.ZoomIn, "Zoom In Timeline") { onSetTimelineZoom(pxPerSec * 1.25f) }
-        TransportIconBtn(Icons.Default.ExpandMore, "Collapse Timeline", onClick = onCollapseTimeline)
+        TransportIconBtn(Icons.Default.ZoomOut, strings.zoomOutDesc) { onSetTimelineZoom(pxPerSec * 0.8f) }
+        TransportIconBtn(Icons.Default.ZoomIn, strings.zoomInDesc) { onSetTimelineZoom(pxPerSec * 1.25f) }
+        TransportIconBtn(Icons.Default.ExpandMore, strings.toggleTimelineDesc, onClick = onCollapseTimeline)
       }
 
       HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -340,7 +348,7 @@ fun TimelinePanel(
               .padding(horizontal = 10.dp),
             contentAlignment = Alignment.CenterStart,
           ) {
-            Text("Objects (${orderedTracks.size})", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("${strings.objectsLabel} (${orderedTracks.size})", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
           }
           HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
@@ -408,13 +416,13 @@ fun TimelinePanel(
               horizontalArrangement = Arrangement.SpaceBetween,
             ) {
               Text(
-                "Audio Tracks (${audioClips.size})",
+                "${strings.audioTracksLabel} (${audioClips.size})",
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
               Text(
-                "+ Add",
+                strings.addShort,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.Bold,
@@ -459,7 +467,7 @@ fun TimelinePanel(
                   ) {
                     Icon(
                       if (clip.muted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                      contentDescription = if (clip.muted) "Unmute Audio" else "Mute Audio",
+                      contentDescription = clip.name,
                       modifier = Modifier.size(14.dp),
                       tint = if (clip.muted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                     )
@@ -470,7 +478,7 @@ fun TimelinePanel(
                   ) {
                     Icon(
                       Icons.Default.Delete,
-                      contentDescription = "Delete Audio Clip",
+                      contentDescription = strings.delete,
                       modifier = Modifier.size(14.dp),
                       tint = MaterialTheme.colorScheme.error,
                     )
@@ -482,7 +490,7 @@ fun TimelinePanel(
                   horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                   Text(
-                    "Vol",
+                    strings.volShort,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
@@ -777,7 +785,7 @@ fun TimelinePanel(
                   contentAlignment = Alignment.CenterStart,
                 ) {
                   Text(
-                    "Drag audio clip to move • Drag edges to trim",
+                    strings.audioDragHint,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )

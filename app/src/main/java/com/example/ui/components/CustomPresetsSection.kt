@@ -47,6 +47,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.i18n.LocalAppStrings
 import com.example.model.CustomMotionPreset
 import com.example.model.SceneObject
 import com.example.ui.theme.StudioCyan
@@ -64,10 +65,11 @@ fun CustomPresetsLibrarySection(
   onRenamePreset: (String, String) -> Unit,
   onDeletePreset: (String) -> Unit,
 ) {
+  val strings = LocalAppStrings.current
   var showSaveDialog by remember { mutableStateOf(false) }
   var renameTarget by remember { mutableStateOf<CustomMotionPreset?>(null) }
 
-  SectionHeader("Custom Motion Library (${customPresets.size})")
+  SectionHeader("${strings.customMotionLibrary} (${customPresets.size})")
 
   if (obj.track.keyframes.isNotEmpty()) {
     OutlinedButton(
@@ -76,7 +78,7 @@ fun CustomPresetsLibrarySection(
     ) {
       Icon(Icons.Default.BookmarkAdd, contentDescription = null, modifier = Modifier.size(16.dp))
       Spacer(Modifier.width(6.dp))
-      Text("Save Motion as Custom Preset", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+      Text(strings.saveMotionAsPreset, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
     }
   }
 
@@ -93,9 +95,9 @@ fun CustomPresetsLibrarySection(
       modifier = Modifier.fillMaxWidth(),
     ) {
       Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("Preset Duration & Speed", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+        Text(strings.presetDurationSpeed, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-          Text("Duration", style = MaterialTheme.typography.bodySmall)
+          Text(strings.durationLabel, style = MaterialTheme.typography.bodySmall)
           Text("%.2fs".format(durSlider / 1000f), style = MaterialTheme.typography.labelSmall)
         }
         Slider(
@@ -108,7 +110,7 @@ fun CustomPresetsLibrarySection(
           modifier = Modifier.height(28.dp),
         )
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-          Text("Speed", style = MaterialTheme.typography.bodySmall)
+          Text(strings.speedLabel, style = MaterialTheme.typography.bodySmall)
           Text("%.2fx".format(speedSlider), style = MaterialTheme.typography.labelSmall)
         }
         Slider(
@@ -126,7 +128,7 @@ fun CustomPresetsLibrarySection(
 
   if (customPresets.isEmpty()) {
     Text(
-      "Record any object's movement on the canvas, then save it here to reuse it across objects and projects.",
+      strings.customPresetsEmptyHint,
       style = MaterialTheme.typography.bodySmall,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -175,23 +177,23 @@ fun CustomPresetsLibrarySection(
                 Text("%.1fs • %d keyframes".format(preset.durationMs / 1000f, preset.relativeKeyframes.size), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
               }
               IconButton(onClick = { renameTarget = preset }, modifier = Modifier.size(28.dp)) {
-                Icon(Icons.Default.Edit, contentDescription = "Rename Preset", modifier = Modifier.size(15.dp))
+                Icon(Icons.Default.Edit, contentDescription = strings.rename, modifier = Modifier.size(15.dp))
               }
               IconButton(onClick = { onDeletePreset(preset.id) }, modifier = Modifier.size(28.dp)) {
-                Icon(Icons.Default.Delete, contentDescription = "Delete Preset", modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.error)
+                Icon(Icons.Default.Delete, contentDescription = strings.delete, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.error)
               }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
               OutlinedButton(onClick = { onPreviewPreset(preset) }, modifier = Modifier.weight(1f)) {
                 Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(14.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("Preview", style = MaterialTheme.typography.labelSmall)
+                Text(strings.previewBtn, style = MaterialTheme.typography.labelSmall)
               }
               Button(
                 onClick = { onApplyPreset(preset, preset.durationMs, 1f) },
                 modifier = Modifier.weight(1f),
               ) {
-                Text("Apply", style = MaterialTheme.typography.labelSmall)
+                Text(strings.apply, style = MaterialTheme.typography.labelSmall)
               }
             }
           }
@@ -204,12 +206,12 @@ fun CustomPresetsLibrarySection(
     var presetName by remember { mutableStateOf("${obj.name} Motion") }
     AlertDialog(
       onDismissRequest = { showSaveDialog = false },
-      title = { Text("Save Custom Motion Preset") },
+      title = { Text(strings.saveCustomPresetTitle) },
       text = {
         OutlinedTextField(
           value = presetName,
           onValueChange = { presetName = it },
-          label = { Text("Preset Name") },
+          label = { Text(strings.presetNameLabel) },
           singleLine = true,
           modifier = Modifier.fillMaxWidth(),
         )
@@ -218,10 +220,10 @@ fun CustomPresetsLibrarySection(
         Button(onClick = {
           onSaveAsPreset(presetName)
           showSaveDialog = false
-        }) { Text("Save Preset") }
+        }) { Text(strings.savePresetBtn) }
       },
       dismissButton = {
-        TextButton(onClick = { showSaveDialog = false }) { Text("Cancel") }
+        TextButton(onClick = { showSaveDialog = false }) { Text(strings.cancel) }
       },
     )
   }
@@ -230,12 +232,12 @@ fun CustomPresetsLibrarySection(
     var draft by remember(target.id) { mutableStateOf(target.name) }
     AlertDialog(
       onDismissRequest = { renameTarget = null },
-      title = { Text("Rename Preset") },
+      title = { Text(strings.renamePresetTitle) },
       text = {
         OutlinedTextField(
           value = draft,
           onValueChange = { draft = it },
-          label = { Text("Preset Name") },
+          label = { Text(strings.presetNameLabel) },
           singleLine = true,
           modifier = Modifier.fillMaxWidth(),
         )
@@ -244,10 +246,10 @@ fun CustomPresetsLibrarySection(
         Button(onClick = {
           onRenamePreset(target.id, draft)
           renameTarget = null
-        }) { Text("Save") }
+        }) { Text(strings.save) }
       },
       dismissButton = {
-        TextButton(onClick = { renameTarget = null }) { Text("Cancel") }
+        TextButton(onClick = { renameTarget = null }) { Text(strings.cancel) }
       },
     )
   }

@@ -35,6 +35,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.i18n.LocalAppStrings
 
 val StudioPaletteColors: List<Int> = listOf(
   0xFFFFFFFF.toInt(),
@@ -90,6 +91,7 @@ fun ColorSwatchRow(
       }
     }
     if (onOpenCustomPicker != null) {
+      val strings = LocalAppStrings.current
       Box(
         modifier = Modifier
           .height(28.dp)
@@ -100,7 +102,7 @@ fun ColorSwatchRow(
           .padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center,
       ) {
-        Text("Custom", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
+        Text(strings.custom, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
       }
     }
   }
@@ -113,6 +115,7 @@ fun ColorPickerDialog(
   onDismiss: () -> Unit,
   onConfirm: (Int) -> Unit,
 ) {
+  val strings = LocalAppStrings.current
   var r by remember(initialColor) { mutableFloatStateOf(AndroidColor.red(initialColor).toFloat()) }
   var g by remember(initialColor) { mutableFloatStateOf(AndroidColor.green(initialColor).toFloat()) }
   var b by remember(initialColor) { mutableFloatStateOf(AndroidColor.blue(initialColor).toFloat()) }
@@ -139,17 +142,17 @@ fun ColorPickerDialog(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
-        RgbSliderRow("R", r, Color(0xFFEF4444)) { r = it }
-        RgbSliderRow("G", g, Color(0xFF22C55E)) { g = it }
-        RgbSliderRow("B", b, Color(0xFF3B82F6)) { b = it }
-        RgbSliderRow("Alpha", a, MaterialTheme.colorScheme.primary) { a = it }
+        RgbSliderRow(strings.redShort, r, Color(0xFFEF4444)) { r = it }
+        RgbSliderRow(strings.greenShort, g, Color(0xFF22C55E)) { g = it }
+        RgbSliderRow(strings.blueShort, b, Color(0xFF3B82F6)) { b = it }
+        RgbSliderRow(strings.alphaLabel, a, MaterialTheme.colorScheme.primary) { a = it }
       }
     },
     confirmButton = {
-      TextButton(onClick = { onConfirm(previewArgb) }) { Text("Apply") }
+      TextButton(onClick = { onConfirm(previewArgb) }) { Text(strings.apply) }
     },
     dismissButton = {
-      TextButton(onClick = onDismiss) { Text("Cancel") }
+      TextButton(onClick = onDismiss) { Text(strings.cancel) }
     },
   )
 }
